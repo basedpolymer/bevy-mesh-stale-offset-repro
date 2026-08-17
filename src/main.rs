@@ -48,7 +48,30 @@
 //! | `--dedicated` | same as *(none)* plus `large_threshold: 0` | clean (offset is always 0) |
 //!
 //! Screenshots land in `screenshots/<mode>/frame_NNNN.png`; every capture prints
-//! a verdict line.
+//! a verdict line and the run exits by itself after ~11 s with a `SUMMARY:` line.
+//!
+//! # Building
+//!
+//! This file is the whole program. `Cargo.toml`:
+//!
+//! ```toml
+//! [package]
+//! name = "bevy-mesh-stale-offset-repro"
+//! version = "0.1.0"
+//! edition = "2021"
+//!
+//! [dependencies]
+//! bevy = "=0.19.1"
+//!
+//! # Bevy itself is unusably slow without optimizations; our ~250 lines are not.
+//! [profile.dev.package."*"]
+//! opt-level = 2
+//! ```
+//!
+//! Verified on Windows 11 (RTX 2060), Vulkan and DX12 (`WGPU_BACKEND=dx12`).
+//! DX12 caveat: pipeline compilation took ~400 frames on our machine, during
+//! which nothing renders in any mode — only the verdicts after that are
+//! meaningful there.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -317,6 +340,8 @@ fn churn_meshes(
     }
 }
 
+/// Queues a screenshot of the primary window every `CAPTURE_EVERY` frames; each
+/// capture gets two observers — the pixel verdict below and `save_to_disk`.
 fn capture(mut commands: Commands, frame: Res<FrameNo>, run: Res<Run>) {
     let f = frame.0;
     if f < FIRST_CAPTURE || f > LAST_CAPTURE || f % CAPTURE_EVERY != 0 {
@@ -385,6 +410,8 @@ fn verdict(frame: u32) -> impl FnMut(On<ScreenshotCaptured>) {
     }
 }
 
+/// Exits once every pending screenshot observer has fired (screenshot readback
+/// is async), or at the hard cap if one never lands; prints the summary first.
 fn maybe_exit(frame: Res<FrameNo>, mut exit: MessageWriter<AppExit>, mut done: Local<bool>) {
     if *done {
         return;
