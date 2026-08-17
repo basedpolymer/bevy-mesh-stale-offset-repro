@@ -1,0 +1,93 @@
+# Stale `first_vertex_index` after replacing a `Mesh` asset (bevy 0.19.1)
+
+An entity whose `Mesh` **asset** is replaced under the same `AssetId` — and whose
+components never change — keeps the slab offsets it was extracted with. Once the
+`MeshAllocator` hands its mesh a different offset, the entity draws a *neighbour
+mesh's* vertices, permanently.
+
+Run it:
+
+```sh
+cargo run                # BUG:  giant magenta triangles instead of a green quad
+cargo run -- --modified  # control: mutation raises `Modified` instead
+cargo run -- --culled    # control: same as BUG but without `NoFrustumCulling`
+cargo run -- --workaround   # fix (a): `Mesh3d::set_changed()` after each swap
+cargo run -- --dedicated    # fix (b): `MeshAllocatorSettings { large_threshold: 0 }`
+```
+
+Each run opens an 800x600 window for ~11 s, writes `screenshots/<mode>/frame_NNNN.png`
+every 60 frames, prints a verdict per capture, and exits by itself.
+
+## Scene
+
+* Entity **A**: a 2x2 green quad at the origin, unlit `StandardMaterial` with
+  white base colour so what you see is the vertex colour that lives in the slab.
+  Spawned once; **no component of A is ever written again**.
+* Every frame A's mesh asset is replaced with an identical quad (only the green
+  brightness cycles).
+* Every frame 64 throwaway meshes are created and destroyed. They use the same
+  vertex stride (same slab) and the same vertex count (they fit exactly in the
+  range A just freed), and they are several times out of scale and magenta.
+  Their entities sit 5000 units behind the camera, so the churn geometry is never
+  legitimately visible.
+
+## What goes wrong
+
+1. `MeshInputUniform::first_vertex_index` / `first_index_index` are snapshots of
+   the mesh's slab range, written by `RenderMeshInstanceGpuBuilder::prepare`.
+   That only runs for entities queued by `extract_meshes_for_gpu_building`, whose
+   query is filtered on `Changed<...>` of **components** — `Mesh3d`,
+   `GlobalTransform`, `ViewVisibility`, `Aabb`, ... It never looks at
+   `AssetEvent<Mesh>`. (`bevy_pbr/src/render/mesh.rs:1901`)
+2. `MeshAllocator::free_meshes` frees the range of every mesh in
+   `removed | modified | added` and `allocate_meshes` re-allocates it. The
+   extraction order comes from a `HashSet` drain, so the offsets handed out
+   change from frame to frame. (`bevy_render/src/mesh/allocator.rs:500`,
+   `render_asset.rs:333`)
+3. The GPU builds the indirect draw args from whatever the uniform still says.
+
+Two systems normally hide this, and both have to be stepped around:
+
+* `mark_3d_meshes_as_changed_if_their_assets_changed`
+  (`bevy_mesh/src/components.rs:131`) calls `set_changed()` on every `Mesh3d`
+  whose asset raised **`AssetEvent::Modified`**. The ordinary `Assets::get_mut`
+  mutation is therefore safe. Replacing the asset with `remove(id)` +
+  `insert(id, new)` raises **`Removed` then `Added`** (`assets.rs:383`) — the id
+  stays alive because the entity still holds a strong handle — and that system
+  ignores both. `--modified` is the control that proves this half.
+* `calculate_bounds` (`bevy_camera/src/visibility/mod.rs:557`) unconditionally
+  rewrites `Aabb` for `Or<(AssetChanged<Mesh3d>, Changed<Mesh3d>)>`, and
+  `AssetChanged` *does* fire on `Added`. That write marks `Aabb` changed and
+  re-extracts the entity by accident. But its query carries
+  `Without<NoFrustumCulling>`, so an entity opted out of frustum culling — a sky
+  quad, a fullscreen backdrop, which is how we hit this in a shipping game — is
+  not covered. `--culled` is the control that proves this half.
+
+## What you see, and how fast
+
+* The green quad is **gone from the very first frames** — A's stale offset points
+  into slab space that no live mesh occupies yet, so the triangles are degenerate.
+* Within roughly **half a second** (frame ~30 at 60 fps) A lands on a churn mesh's
+  vertices and the window fills with two giant stretched magenta triangles.
+* It never recovers. Every later capture is corrupted, with the triangles
+  changing shape frame to frame as the offset keeps moving.
+
+The four control modes stay a clean, centred green quad for the whole run.
+
+The per-capture verdict counts A's green in the central 20%x20% box and magenta
+anywhere:
+
+```
+frame 60: center_green=0.0% magenta_px=430934 -> CORRUPTED    # no flag
+frame 60: center_green=100.0% magenta_px=0 -> OK              # any control mode
+```
+
+## Verified on
+
+Windows 11 Pro (26200), Ryzen 5 2600, NVIDIA RTX 2060 (driver 610.88), bevy 0.19.1.
+
+* **Vulkan** (bevy's default pick here): as described above.
+* **DX12** (`WGPU_BACKEND=dx12`): same result. Note that pipeline compilation
+  takes ~400 frames on this backend, so *nothing* is drawn before then — in the
+  control modes the green quad simply appears late, and in the bug mode the
+  magenta triangles appear at the same point.
