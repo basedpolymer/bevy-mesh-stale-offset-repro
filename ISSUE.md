@@ -1,6 +1,6 @@
 # Replacing a `Mesh` asset under the same `AssetId` leaves a stale `first_vertex_index` in `MeshInputUniform` — the entity permanently renders another mesh's vertices
 
-*(Ready-to-post issue text. Attach `screenshots/bug/frame_0060.png` and `screenshots/modified/frame_0600.png` where indicated, and link the repro repository.)*
+*(Ready-to-post issue text. Attach `screenshots/bug/frame_0060.png` and `screenshots/modified/frame_0600.png` where indicated.)*
 
 ## Bevy version
 
@@ -18,7 +18,7 @@ We first hit this in a shipping game as a rare, permanent corruption (a static s
 
 ## Minimal reproduction
 
-Repo: *(link)* — ~250 lines, `cargo run`, self-verifying (per-capture verdict lines + screenshots), exits by itself after ~11 s.
+Gist: <https://gist.github.com/basedpolymer/e9cbe950a0a2d461a4e10795ab627c26> (`main.rs` + `Cargo.toml` + README) — ~250 lines, `cargo run`, self-verifying (per-capture verdict lines + screenshots), exits by itself after ~11 s.
 
 The scene: entity **A** is a small green quad (unlit, vertex colors), spawned once, **components never written again**, with `NoFrustumCulling` (it plays a sky quad). Every frame:
 
