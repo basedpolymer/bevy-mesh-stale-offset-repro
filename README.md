@@ -27,6 +27,29 @@ cargo run -- --bin-stale --unbatchable   # control: fresh index lookup, clean
 cargo run -- --bin-stale --mutate-target # control: per-frame Modified re-queues the bin, clean
 ```
 
+The third bug is the one that bit us in production — a **ghost bin entry**.
+Despawn an entity during a frame where the camera's target size is zero (the
+exact branch a **minimized window** takes in `extract_cameras`) and nothing
+ever dequeues it: `queue_material_meshes` iterates views and there is none,
+the removal record is wiped next frame, and no sweep of bins against
+`RenderMeshInstances` exists. The entry is permanent; once a respawn pops the
+dead entity's uniform slot off the LIFO free list, the ghost draws through a
+*live stranger's* uniform. Worse: on the multidraw path the ghost can be the
+batch set's **representative** entity, `DrawMesh` returns `Skip`, and one dead
+entity kills the whole batch set's draw call (see `src/main.rs` module docs,
+Bug C):
+
+```sh
+cargo run -- --ghost-bin                 # BUG C: the whole screen goes black after frame ~122
+cargo run -- --ghost-bin --no-indirect   # tiles vanish, sky survives; probe prints BIN-ORPHAN
+cargo run -- --ghost-bin --no-freeze     # control: view present, the despawn dequeues -> clean
+cargo run -- --ghost-bin --late-victim   # control: despawn one frame after the window -> clean
+cargo run -- --ghost-bin --inactive      # control: is_active=false drops the phase too -> clean
+cargo run -- --frozen-view               # bonus: the no-`else` branch of extract_cameras does
+                                         #        not freeze the view - it CRASHES the app
+                                         #        (0-sized cluster texture, wgpu validation)
+```
+
 Every mode also runs a passive probe (`probe_bins`) that compares the
 `InputUniformIndex` cached in each batchable bin against the live one in
 `RenderMeshInstances` and prints `BIN-STALE` / `BIN-ORPHAN` lines plus a final

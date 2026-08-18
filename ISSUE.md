@@ -10,7 +10,7 @@
 
 An entity whose `Mesh` **asset** is replaced in place under the same `AssetId` — while none of its **components** change — keeps rendering with the slab offsets it was extracted with. As soon as the `MeshAllocator` hands the mesh a different offset, the entity draws a *neighbour mesh's* vertex data, permanently, until some component change happens to re-extract it.
 
-We first hit this in a shipping game as a rare, permanent corruption (a static sky quad suddenly turning into giant stretched triangles after hours of play, healed only by leaving the level). The deterministic repro below distills the mechanism: corruption within ~30 frames, 100% of runs.
+We found this hole while chasing a rare, permanent corruption in a shipping game (a static sky quad suddenly turning into giant stretched triangles after hours of play — surviving level exit, the main menu and re-entry, healed only by restarting). That incident ultimately traced to a *different* defect in the same family — a ghost bin entry left behind by a despawn during a view-less (minimized) frame, deterministic repro in this repo's `--ghost-bin` mode — but the `Removed`+`Added` extraction hole below is real, standalone, and reproduces on its own: corruption within ~30 frames, 100% of runs.
 
 | bug mode (frame 60) | control mode (frame 600) |
 | --- | --- |

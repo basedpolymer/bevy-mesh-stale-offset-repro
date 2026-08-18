@@ -12,6 +12,35 @@ A stale `MeshInputUniform` *content* therefore heals at the next mutation; ours
 did not, for hours. Chasing what *can* stay wrong that long surfaced the two
 defects below (plus minor ones). All line numbers are 0.19.1 crates.io sources.
 
+**2026-08-18 resolution.** The production incident is now attributed, with a
+deterministic repro (`--ghost-bin`; see `README.md` and the module docs of
+`src/main.rs`, Bug C) and matching field facts from the author (an
+alt-tab/minimize shortly before onset is likely; the corruption survived level
+exit, the main menu and re-entry, and only a restart healed it;
+`reduce_motion` was OFF, so the sky asset kept mutating ~4/s the whole time —
+which rules out every *content*-level staleness, item 2 below included): a
+**ghost bin entry**. An entity despawned during a frame with no extracted view
+(minimized window: `extract_cameras` removes the view on a zero-sized target,
+`camera.rs:566-572`) is never dequeued from the retained bins —
+`queue_material_meshes` iterates views and there is none, and the removal
+record (`DirtySpecializations`) is wiped the next frame. Once the dead
+entity's freed uniform slot is recycled by a later spawn (LIFO), the ghost
+draws through the new tenant's live uniform on the multidraw path — or, if
+the ghost is the batch set's *representative*, `DrawMesh` returns `Skip` and
+one dead entity kills the whole batch set's draw. Item 1 below is the same
+defect family observed from the *living* side; the ghost variant needs no
+artificial `ViewVisibility` writes at all. Two more findings from the same
+session: the no-`else` branch of `extract_cameras` (`camera.rs:555-696`,
+reachable by re-inserting the `Camera` component, which resets
+`computed.target_info` to `None`) does not merely freeze the view — it
+**crashes the process** two frames later (zero-sized cluster dummy texture,
+wgpu validation error; `--frozen-view` demonstrates it); and the
+`SlabAllocator` large-object path creates dedicated buffers with a raw,
+unaligned `size: len` under `mapped_at_creation: true`
+(`slab_allocator.rs:1019-1029`), so any U16 index buffer with an odd triangle
+count above the threshold panics in `Device::create_buffer` — proven by
+bisection in production with `MeshAllocatorSettings { large_threshold: 0 }`.
+
 Status per item: **[repro]** = deterministically reproduced in this repo;
 **[proven]** = mechanism proven line-by-line, no standalone repro yet.
 
@@ -112,24 +141,18 @@ clean while the GPU keeps the old `MeshInputUniform` — old `first_vertex_index
 included. Nothing ever re-dirties the page until the *next* CPU write to one of
 its 256 slots.
 
-**Why we believe this is our production incident.** Frame N: the sky mesh is
-mutated (`Modified`) → the `MeshAllocator` frees and re-allocates its slab
-range (`allocator.rs:498-522`) → the entity *is* re-extracted (all three
-bridges) and the CPU uniform is correct → the page is staged, bits cleared, and
-the scatter is skipped → the GPU keeps the pre-move offset. The camera is
-still, so no other entity on that page gets written: exactly one corrupted
-mesh, drawn with the right pipeline, material and transform but a dead vertex
-offset — giant degenerate triangles wearing the sky's own colours. Healed only
-by despawn/respawn (new slot, freshly uploaded page). Requires a long mutation
-silence afterwards (in our game: the sky gradient freezes when
-`reduce_motion` is on, and its ε-guard leaves multi-second gaps otherwise),
-which is why one sighting in dozens of hours.
-
-Two runtime preconditions we could not verify after the fact: the buffer must
-be big enough for the sparse path (≥ ~7 pages), and the skipped-scatter frame
-count in a shipped, long-running session (the only exit we can date is
-"pipeline not yet compiled", typical of startup — instrumenting `:227-231` and
-`:235-240` with counters is the way to close this, not more reasoning).
+**No longer our production incident — refuted 2026-08-18.** This attribution
+required a long mutation silence after the lost scatter (the next CPU write to
+any of the page's 256 slots re-dirties and heals it). The author has since
+confirmed `reduce_motion` was **off** during the incident, and the sky's
+ε-guard was measured analytically across every shipped theme: ~4 writes/s
+typical, worst gap ≈ 2.2 s. A page loss under those conditions heals in well
+under a second; our corruption lasted hours. The incident is the ghost bin
+entry of the header note (`--ghost-bin`). The mechanism on this page is still
+real and still worth fixing — a lost scatter corrupts every uniform on the
+page for up to a couple of seconds — but it is a transient glitch, not a
+permanent one. Instrumenting the three early-outs (`:227-231`, `:235-240`,
+`:876-886`) with counters remains the way to size its real-world frequency.
 
 **Fix direction**: clear the dirty bits only after `render_queue.submit`
 (`:268`), or re-mark the staged pages on every early-out path.
@@ -148,6 +171,46 @@ count in a shipped, long-running session (the only exit we can date is
   `bevy_pbr/src/render/mesh.rs:2074-2075`) nor re-extracted
   (`all_meshes_query.get` fails, `:2057`) — its uniform slot and instance entry
   leak for good. No visual consequence, memory only.
+
+## Filing plan (2026-08-18, post-`--ghost-bin`)
+
+What to file, in order, with proposed severity:
+
+1. **Ghost/stale bin entries: retained bins are never validated against
+   `RenderMeshInstances`** — one issue covering the family: the ghost entry
+   from a despawn during a view-less frame (deterministic: `--ghost-bin`;
+   natural trigger: window minimize), the stale `InputUniformIndex` on the
+   living side (deterministic: `--bin-stale`), and the missing sweep. On the
+   multidraw path a single ghost can black out a whole batch set
+   (representative + `DrawMesh` `Skip`) or draw through a stranger's uniform.
+   Severity: **P-High** (permanent, invisible-cause corruption in a shipped
+   game; screenshots + probe logs attached). Related: #17772, #24381.
+2. **`extract_cameras` no-`else` branch crashes the app** — re-inserting
+   `Camera` resets `computed.target_info` to `None`; the view freezes and a
+   zero-sized cluster dummy texture kills the process 2 frames later
+   (deterministic: `--frozen-view`). Severity: **P-High** (crash from public
+   API).
+3. **`SlabAllocator` large-object path violates `COPY_BUFFER_ALIGNMENT`** —
+   raw `size: len` with `mapped_at_creation: true`; any odd-triangle-count U16
+   index buffer above the threshold panics. Proven by bisection in production.
+   Severity: **P-High** (deterministic crash, data-dependent).
+4. **Comment on #25276** — worse than reported: the wrong-key binary search
+   (tuple `Ord` vs `MainEntity`-only sort; render-entity generations dominate
+   under churn) silently drops *pending* specialization retries, and the
+   "always `Entity::PLACEHOLDER`" comment is false (cameras record real
+   render entities). Consequence: entities that never appear. Severity:
+   **P-Medium**.
+5. **`unpack_bins`/`mesh_preprocess` `mesh_index` election race** — adjacency
+   test over an array documented as not grouped by bin; last writer wins; one
+   bad index can impose its geometry on the whole bin. Severity: **P-Medium**.
+6. **ISSUE.md** (the `Removed`+`Added` extraction hole) — still valid,
+   standalone, repro'd; no longer claimed as our production incident (text
+   already corrected). Severity: **P-Medium**. Plus the P-Low hygiene items
+   above (§2 scatter early-outs, `grow()` under-marking, reextraction leak,
+   `CheckChangeTicks` never observed by bevy_asset/bevy_pbr tick holders).
+
+Production evidence for item 1 lives in `screenshots/production/` (real
+in-game capture, 2026-08) — attach it alongside the repro captures.
 
 ## Upstream status snapshot (2026-08-18)
 
