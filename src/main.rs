@@ -56,13 +56,28 @@
 //! it from the bin → the bin keeps the old index while the entity gets a new
 //! one. That is what `--bin-stale` forces, mechanically and deterministically.
 //!
-//! ## The probe
+//! ## The probes
 //!
 //! `probe_bins` runs in the render app at `RenderSystems::PhaseSort` (after all
 //! of `Queue`, before `Prepare` does the batching) and compares, for every
 //! entity in every **batchable** `Opaque3d` bin, the cached `InputUniformIndex`
 //! against `RenderMeshInstances::render_mesh_queue_data(..).current_uniform_index`.
 //! Mismatch → `BIN-STALE frame=… entity=… cached=… live=… cached_slot_owner=…`.
+//! It also follows the live slot of the two named entities and prints
+//! `SLOT-MOVE` / `SLOT-STOLEN` lines, which is the only smoking gun available
+//! on the multidraw path (see the blind spots below).
+//!
+//! An entity in a bin that the render world has no mesh instance for at all —
+//! the ghost of bug C below — gets `BIN-ORPHAN frame=… entity=… cached=…
+//! live=<absent> cached_slot_owner=…`, naming whoever holds the slot the dead
+//! entry still points at.
+//!
+//! `probe_view` runs alongside it and reads what `extract_cameras` did (or
+//! didn't do) to each view: `Ref<ExtractedCamera>::is_changed()` is false on a
+//! frame the camera fell through the no-`else` branch, the view is missing from
+//! the query entirely on a frame it took the removal branch, and the `added` /
+//! `removed` counts it prints come straight out of `RenderVisibleEntitiesClass`
+//! — i.e. from exactly what `iter_to_queue` and `iter_to_dequeue` consult.
 //!
 //! Two blind spots, both structural, neither patchable from outside bevy:
 //!
@@ -78,6 +93,79 @@
 //!   up fresh (`gpu_preprocessing.rs:1884`), which is exactly why
 //!   `--bin-stale --unbatchable` is the control that must stay clean.
 //!
+//! # Bug C — a bin entry that outlives the entity, from a plain `despawn`
+//!
+//! `--bin-stale` above forces `ViewVisibility` from app code, which is honest
+//! but artificial. `--ghost-bin` needs nothing of the sort: it despawns an
+//! entity while the view is away, and the entity's bin entry survives it —
+//! forever.
+//!
+//! 1. **The window with no view.** `extract_cameras` removes
+//!    `ExtractedCamera` / `ExtractedView` / `RenderVisibleEntities` when the
+//!    camera's target size is zero (`bevy_render-0.19.1/src/camera.rs:566-571`)
+//!    — the branch a **minimized window** takes, `Resized(0, 0)` having put a
+//!    zero size in `computed.target_info`. The repro gets there without
+//!    minimizing anything under a screenshot harness, by pointing the camera at
+//!    a zero-sized `RenderTarget::None`; every line below is the same code.
+//! 2. **The despawn.** `Commands::despawn`, nothing else. Extraction still runs
+//!    — it does not care about views — so the entity's `RenderMeshInstances`
+//!    entry goes away and its `MeshInputUniform` slot goes back on the LIFO
+//!    free list (`bevy_pbr-0.19.1/src/render/mesh.rs:2068-2078` →
+//!    `gpu_preprocessing.rs:345-347`). But `queue_material_meshes` iterates
+//!    *views* (`bevy_pbr-0.19.1/src/material.rs:1127`), and there is none, so
+//!    `iter_to_dequeue` (`:1157-1165`) never runs. The next frame
+//!    `clear_dirty_specializations` (`camera.rs:1038-1042`) wipes the record
+//!    that the entity ever went away. Nothing sweeps bins against
+//!    `RenderMeshInstances` (`render_phase/mod.rs:1309-1315`), so the entry is
+//!    a **ghost**, permanently.
+//! 3. **The restore.** `RenderVisibleEntities` comes back default-empty via
+//!    `#[require]` (`camera.rs:454`, `:574-580`), so the diff reports every
+//!    live entity as `added` and they are all queued afresh. That is the
+//!    control built into the bug run itself: the living half heals, the dead
+//!    one cannot.
+//! 4. **The tenant.** The sky is despawned before the window and respawned
+//!    after it, so it pops the victim's slot off the LIFO free list. From then
+//!    on the ghost's cached `InputUniformIndex` names a **live** uniform:
+//!    `BIN-ORPHAN … cached=10 live=<absent> cached_slot_owner=…=sky`.
+//! 5. **What it does to the screen.** Worse than a wrong offset. The batch's
+//!    representative entity is simply the first one in the bin
+//!    (`render_phase/mod.rs:491-499`, `gpu_preprocessing.rs:2193`), the ghost
+//!    can be it, and `DrawMesh` then fails to resolve its mesh and returns
+//!    `Skip` (`mesh.rs:4450-4452`) — killing the whole draw. On the multidraw
+//!    path that is one draw call per *batch set*, so the screen goes **black**:
+//!    nine live tiles and the sky, gone, because of one entity that no longer
+//!    exists. With `--no-indirect` the sky is a separate batch and survives, so
+//!    the nine tiles vanish and the gradient stays.
+//!
+//! Note that `Camera::is_active = false` is **not** a way in, and
+//! `--ghost-bin --inactive` is the control that shows it: it removes the same
+//! components (`camera.rs:544-549`), but `extract_core_3d_camera_phases` also
+//! drops the view's whole `Opaque3d` phase, bins included
+//! (`bevy_core_pipeline-0.19.1/src/core_3d/mod.rs:507`, `:529`), so there is
+//! nothing left for a ghost to live in.
+//!
+//! # The no-`else` branch of `extract_cameras`, and why `--frozen-view` stops there
+//!
+//! `extract_cameras` also has an `if let` with **no `else`**
+//! (`bevy_render-0.19.1/src/camera.rs:555-696`): when
+//! `camera.physical_target_size()` is `None` it neither updates *nor removes*
+//! the view, which stays frozen at its last good value while the main world
+//! moves on. It is reachable from public API: `physical_target_size()` is just
+//! `computed.target_info` mapped (`bevy_camera-0.19.1/src/camera.rs:515-517`),
+//! and **re-inserting the `Camera` component** — an ordinary way to change
+//! `order`, `is_active`, `clear_color`… — resets that field to `None`.
+//! `camera_system` does not put it back: its recompute is gated on window/image
+//! events, `Camera::is_added` (false for a re-insert), `Projection` changes and
+//! viewport changes (`camera.rs:387-392`), none of which fire.
+//!
+//! `--frozen-view` does exactly that, and it is **not** a working repro: two
+//! frames later the app dies of a wgpu validation error. The stale
+//! `ExtractedView` keeps `prepare_cluster_dummy_textures`
+//! (`bevy_pbr-0.19.1/src/cluster/gpu.rs:1428-1447`) in the running while the
+//! freshly extracted cluster config is zero-sized, and a 0-dimension texture is
+//! a hard error. Kept in the repo because that is worth knowing: the missing
+//! `else` does not merely freeze a view, it takes the process down.
+//!
 //! # Modes
 //!
 //! | flag | what changes | expected |
@@ -90,6 +178,12 @@
 //! | `--bin-stale` | static mesh, one forced `ViewVisibility::HIDDEN` window | **CORRUPTED** (bug B) |
 //! | `--bin-stale --unbatchable` | ditto plus `NoAutomaticBatching` | clean (fresh index lookup) |
 //! | `--bin-stale --mutate-target` | ditto but the mesh asset is `Modified` every frame | clean (re-queued every frame) |
+//! | `--ghost-bin` | despawn while the camera's target is zero-sized | **CORRUPTED** (bug C) |
+//! | `--ghost-bin --no-indirect` | ditto, bins readable by the probe | **CORRUPTED**, and `BIN-ORPHAN` |
+//! | `--ghost-bin --no-freeze` | same timeline, view never leaves | clean (the despawn is dequeued) |
+//! | `--ghost-bin --late-victim` | despawn one frame *after* the window | clean (ditto) |
+//! | `--ghost-bin --inactive` | same window via `is_active = false` | clean (the phase is dropped too) |
+//! | `--frozen-view` | `Camera` re-insert; the no-`else` branch | validation error, app quits |
 //! | `--rebind` | material-allocator churn, mesh `Modified` every frame | clean, measured |
 //! | `--rebind --static-target` | ditto with the target's mesh left alone | clean, measured |
 //!
@@ -101,6 +195,15 @@
 //! so did all four `--rebind` variants (0 stale over 618-1113 checked bin
 //! entries).
 //!
+//! Same day, same machine, `--ghost-bin`: clean at captures 60 and 120,
+//! corrupted at every capture from 180 to 600. On the default multidraw path
+//! the whole screen is black; with `--no-indirect` the nine tiles are gone and
+//! the sky remains, and the probe prints 458 consecutive `BIN-ORPHAN` frames
+//! ending at `cached=10 live=<absent> cached_slot_owner=…=sky`. All three
+//! controls (`--no-freeze`, `--late-victim`, `--inactive`) stayed clean, and
+//! `--ghost-bin --late-victim --no-indirect` did so with the probe looking:
+//! 6334 bin entries checked, 0 orphans.
+//!
 //! Orthogonal flags: `--no-indirect` (readable bins), `--unbatchable`,
 //! `--static-target`, `--mutate-target`, `--mutmat` (touch the target's own
 //! material every frame).
@@ -109,7 +212,9 @@
 //! a verdict line and the run exits by itself after ~11 s with a `SUMMARY:` line.
 //! In `--bin-stale` the corruption shows up as the green quad **vanishing** (it
 //! is drawn with the decoy's uniform, whose geometry sits off-screen), so the
-//! existing "90 % green in the middle" verdict flags it as CORRUPTED.
+//! existing "90 % green in the middle" verdict flags it as CORRUPTED. In
+//! `--ghost-bin` the verdict also requires the four screen corners to still be
+//! sky, so that both shapes the corruption can take are caught.
 //!
 //! Verified on Windows 11 (RTX 2060), Vulkan and DX12 (`WGPU_BACKEND=dx12`).
 //! DX12 caveat: pipeline compilation took ~400 frames on our machine, during
@@ -121,20 +226,22 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, VisibilitySystems};
+use bevy::camera::RenderTarget;
 use bevy::core_pipeline::core_3d::Opaque3d;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::RenderMeshInstances;
 use bevy::prelude::*;
 use bevy::render::batching::NoAutomaticBatching;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::mesh::allocator::MeshAllocatorSettings;
 use bevy::render::render_phase::ViewBinnedRenderPhases;
 use bevy::render::slab_allocator::SlabAllocatorSettings;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
-use bevy::render::view::NoIndirectDrawing;
+use bevy::render::view::{NoIndirectDrawing, RenderVisibleEntities};
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::window::WindowResolution;
+use bevy::window::{WindowRef, WindowResolution};
 
 /// Meshes created and destroyed every frame. They share the target's vertex
 /// stride (same slab) and vertex count (they fit exactly in the range the
@@ -166,6 +273,95 @@ const DECOY_FRAME: u32 = 122;
 /// visible half-width is ~2.8 units, so -6 is comfortably outside the frustum.
 const DECOY_OFFSET_X: f32 = -6.0;
 
+/// `--frozen-view` timeline. Every step gets its own frame, because each one
+/// has to be *extracted* before the next happens; and nothing lands on a
+/// capture frame, so every verdict describes a steady state.
+///
+/// * `FREEZE_FRAME`: the `Camera` component is re-inserted. From the next
+///   extraction on, `physical_target_size()` is `None` and the view is frozen.
+/// * `FV_HIDE_FRAME`: the target goes `Visibility::Hidden`. Extraction frees
+///   its `MeshInputUniform` slot; the frozen view diff stays silent.
+/// * `FV_SKY_FRAME`: the sky is spawned and pops that slot off the LIFO free
+///   list. It is invisible to the frozen view, so it is not queued anywhere.
+/// * `FV_SHOW_FRAME`: the target comes back and gets a *different* slot, while
+///   its bin entry still names the old one — now the sky's.
+/// * `UNFREEZE_FRAME`: a `Projection` write makes `camera_system` recompute
+///   `target_info`, and extraction resumes. Nothing heals: the target was in
+///   the visible list before the window and is in it after.
+const FREEZE_FRAME: u32 = 100;
+const FV_HIDE_FRAME: u32 = 103;
+const FV_SKY_FRAME: u32 = 106;
+const FV_SHOW_FRAME: u32 = 109;
+const UNFREEZE_FRAME: u32 = 112;
+
+/// `--ghost-bin` timeline. Same shape as above: one step per frame, because
+/// each one has to be extracted before the next makes sense, and nothing lands
+/// on a capture frame.
+///
+/// * `SKY_DESPAWN_FRAME`: the sky goes away while the view is still alive, so
+///   it is dequeued from its bin normally and its uniform slot is freed.
+/// * `WINDOW_OPEN_FRAME`: the camera's `RenderTarget` becomes zero-sized. That
+///   is the branch a minimized window takes (`camera.rs:566-571`): the render
+///   world's `ExtractedView` is *removed*, while the phase itself survives —
+///   `extract_core_3d_camera_phases` only drops phases for cameras that are
+///   `is_active == false` (`core_3d/mod.rs:507`, `:529`).
+/// * `VICTIM_DESPAWN_FRAME`: the victim is despawned inside that window. Its
+///   uniform slot is freed as usual, but `queue_material_meshes` has no view to
+///   iterate (`material.rs:1127-1131`), so `iter_to_dequeue` never runs and
+///   `clear_dirty_specializations` wipes the evidence next frame
+///   (`camera.rs:1038-1042`). Its bin entry is a ghost, forever.
+/// * `WINDOW_CLOSE_FRAME`: the target is restored. Everything *alive* is queued
+///   afresh, because `RenderVisibleEntities` came back empty — that is the
+///   built-in control showing the living half heals.
+/// * `SKY_RESPAWN_FRAME`: the sky comes back and pops the victim's slot off the
+///   LIFO free list. From here on the ghost reads a live uniform.
+///
+/// The window sits late enough that captures 60 and 120 are both clean
+/// references: on the `--no-indirect` path this machine is still compiling
+/// pipelines at frame 60 and renders nothing at all.
+const SKY_DESPAWN_FRAME: u32 = 156;
+const WINDOW_OPEN_FRAME: u32 = 160;
+const VICTIM_DESPAWN_FRAME: u32 = 161;
+const WINDOW_CLOSE_FRAME: u32 = 163;
+const SKY_RESPAWN_FRAME: u32 = 166;
+/// `--late-victim`: despawn the victim *after* the window instead of inside it.
+const LATE_VICTIM_FRAME: u32 = 165;
+
+/// `--ghost-bin`'s tile grid: nine quads sharing one mesh asset and one
+/// material, so the victim is one entry among many in a bin that keeps a live
+/// representative — without one, the whole batch would simply not be drawn.
+const TILE_HALF: f32 = 0.6;
+const TILE_POSITIONS: [[f32; 2]; 9] = [
+    [0.0, 0.0],
+    [-1.5, 0.0],
+    [1.5, 0.0],
+    [0.0, 1.3],
+    [0.0, -1.3],
+    [-1.5, 1.3],
+    [1.5, 1.3],
+    [-1.5, -1.3],
+    [1.5, -1.3],
+];
+/// The victim is a tenth tile parked off to the side with `NoFrustumCulling`:
+/// in the bin, never on screen. A clean run cannot tell it apart from a run
+/// where it never existed, so anything the corrupted run shows comes from the
+/// ghost and nothing else.
+const VICTIM_X: f32 = -8.0;
+
+/// The sky quad's half extents in local space, the depth it sits at and the
+/// scale its transform applies. The scale matters: on the paths where a *live*
+/// entity wins the batch's mesh election, the ghost is drawn as a tile at the
+/// sky's transform, and x30 is what turns that into something a screenshot can
+/// see.
+const SKY_HALF_WIDTH: f32 = 1.4;
+const SKY_HALF_HEIGHT: f32 = 1.05;
+const SKY_Z: f32 = -29.8;
+const SKY_SCALE: f32 = 30.0;
+/// The sky's own vertices sit slightly *behind* its transform's plane, so that
+/// anything drawn *at* that transform lands in front of the sky rather than
+/// z-fighting with it.
+const SKY_LOCAL_Z: f32 = -0.01;
+
 /// Screenshot captures still waiting for their observer to fire.
 static PENDING: AtomicUsize = AtomicUsize::new(0);
 /// Lowest captured frame whose verdict was CORRUPTED (`u32::MAX` if none).
@@ -176,9 +372,10 @@ static GOOD_COUNT: AtomicU32 = AtomicU32::new(0);
 /// Main-world frame number, readable from the render app (which runs on its own
 /// thread under `PipelinedRenderingPlugin`) without any extraction plumbing.
 static MAIN_FRAME: AtomicU32 = AtomicU32::new(0);
-/// `Entity::to_bits` of the target and of the decoy, same reason.
+/// `Entity::to_bits` of the target, of the decoy and of the sky, same reason.
 static TARGET_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
 static DECOY_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
+static SKY_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Probe tallies.
 static STALE_HITS: AtomicU32 = AtomicU32::new(0);
@@ -190,6 +387,28 @@ static PROBE_LINES: AtomicU32 = AtomicU32::new(0);
 static MAX_MULTIDRAW_SETS: AtomicU32 = AtomicU32::new(0);
 static MAX_BATCHABLE_ENTITIES: AtomicU32 = AtomicU32::new(0);
 static MAX_UNBATCHABLE_BINS: AtomicU32 = AtomicU32::new(0);
+
+/// `probe_view` tallies: frames on which `extract_cameras` did not rewrite the
+/// view at all, and how many of those also had an empty added/removed diff.
+static FROZEN_FRAMES: AtomicU32 = AtomicU32::new(0);
+static MUTE_DIFF_FRAMES: AtomicU32 = AtomicU32::new(0);
+/// Slot bookkeeping, the only smoking gun the multidraw path leaves readable:
+/// the live uniform slot of the target and of the sky, and the number of frames
+/// the sky spent sitting on the slot the target was queued with.
+static TARGET_SLOT: AtomicU32 = AtomicU32::new(u32::MAX);
+static SKY_SLOT: AtomicU32 = AtomicU32::new(u32::MAX);
+static QUEUED_SLOT: AtomicU32 = AtomicU32::new(u32::MAX);
+static SLOT_STOLEN_FRAMES: AtomicU32 = AtomicU32::new(0);
+
+/// Frame window the probes narrate line by line (`--frozen-view` and
+/// `--ghost-bin` only; left empty otherwise, so the other modes keep their
+/// 120-frame census).
+static VERBOSE_FROM: AtomicU32 = AtomicU32::new(u32::MAX);
+static VERBOSE_TO: AtomicU32 = AtomicU32::new(0);
+/// The frame the view goes away, after which nothing can refresh a bin's cached
+/// index any more — so the last slot seen before it is the one the bin is stuck
+/// with.
+static WINDOW_OPEN_AT: AtomicU32 = AtomicU32::new(u32::MAX);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -205,6 +424,11 @@ enum Mode {
     Dedicated,
     /// Bug B: force one `ViewVisibility` desync window (see module docs).
     BinStale,
+    /// Bug B': freeze the render-world view instead, using public API only.
+    FrozenView,
+    /// Bug C: despawn an entity while the view is gone, so it is never dequeued
+    /// from its bin and the entry outlives it.
+    GhostBin,
     /// Bug B, exploratory: shake the material bind group allocator instead.
     Rebind,
 }
@@ -234,16 +458,43 @@ struct Run {
     no_indirect: bool,
     /// Touch the target's own `StandardMaterial` every frame.
     mutmat: bool,
+    /// `--frozen-view` / `--ghost-bin`: actually take the view away.
+    /// `--no-freeze` clears it, which leaves the scene and its timeline in
+    /// place and is the control proving the missing view is what breaks things.
+    freeze: bool,
+    /// `--ghost-bin --late-victim`: despawn the victim one frame *after* the
+    /// window instead of inside it.
+    late_victim: bool,
+    /// `--ghost-bin --inactive`: reach the other removal branch, via
+    /// `Camera::is_active`. Expected clean, and the reason is worth seeing.
+    inactive: bool,
 }
 
 /// The entity under test. Its components are never written after spawn — except
 /// in `--bin-stale`, where `force_hide_target` writes `ViewVisibility` on
-/// exactly two frames.
+/// exactly two frames, and in `--frozen-view`, where its `Visibility` is
+/// toggled twice.
+///
+/// In `--ghost-bin` this is the *victim*: the entity that gets despawned while
+/// the view is away, and whose bin entry survives it.
 #[derive(Component)]
 struct Target;
 
+/// The sky, so it can be found again to be despawned.
+#[derive(Component)]
+struct Sky;
+
 #[derive(Resource)]
 struct TargetMesh(Handle<Mesh>);
+
+/// The camera, so `freeze_view` can reach it without a marker query.
+#[derive(Resource)]
+struct CameraEntity(Entity);
+
+/// Keeps the sky's mesh alive from `Startup`, so its slab range is allocated
+/// long before the freeze window and only the *uniform* slot moves during it.
+#[derive(Resource)]
+struct SkyMesh(Handle<Mesh>);
 
 #[derive(Resource)]
 struct SharedMaterial(Handle<StandardMaterial>);
@@ -276,6 +527,10 @@ fn main() {
         (Mode::Dedicated, "dedicated")
     } else if flag("--bin-stale") || bin_stale_unbatchable || bin_stale_mutate {
         (Mode::BinStale, "bin-stale")
+    } else if flag("--frozen-view") {
+        (Mode::FrozenView, "frozen-view")
+    } else if flag("--ghost-bin") {
+        (Mode::GhostBin, "ghost-bin")
     } else if flag("--rebind") {
         (Mode::Rebind, "rebind")
     } else {
@@ -285,14 +540,18 @@ fn main() {
     let unbatchable = flag("--unbatchable") || bin_stale_unbatchable;
     let no_indirect = flag("--no-indirect");
     let mutmat = flag("--mutmat");
+    let freeze = !flag("--no-freeze");
+    let late_victim = flag("--late-victim");
+    let inactive = flag("--inactive");
 
     // Defaults per mode, overridable both ways.
     let default_mutation = match mode {
         Mode::Modified => Mutation::Modified,
-        // The point of `--bin-stale` is a *retained* bin entry: any per-frame
-        // asset mutation puts the entity back in `DirtySpecializations`, which
-        // re-`add`s it to the bin with a fresh index and closes the window.
-        Mode::BinStale => Mutation::None,
+        // The point of `--bin-stale`, `--frozen-view` and `--ghost-bin` is a
+        // *retained* bin entry: any per-frame asset mutation puts the entity
+        // back in `DirtySpecializations`, which re-`add`s it to the bin with a
+        // fresh index and closes the window.
+        Mode::BinStale | Mode::FrozenView | Mode::GhostBin => Mutation::None,
         Mode::Rebind => Mutation::Modified,
         _ => Mutation::RemoveInsert,
     };
@@ -314,6 +573,15 @@ fn main() {
     if mutmat {
         tag.push_str("-mutmat");
     }
+    if matches!(mode, Mode::FrozenView | Mode::GhostBin) && !freeze {
+        tag.push_str("-nofreeze");
+    }
+    if mode == Mode::GhostBin && late_victim {
+        tag.push_str("-latevictim");
+    }
+    if mode == Mode::GhostBin && inactive {
+        tag.push_str("-inactive");
+    }
     if mutation != default_mutation {
         tag.push_str(match mutation {
             Mutation::None => "-static",
@@ -322,10 +590,13 @@ fn main() {
         });
     }
 
+    let scene_mode = matches!(mode, Mode::FrozenView | Mode::GhostBin);
     let _ = std::fs::create_dir_all(format!("screenshots/{tag}"));
     println!(
-        "run: {tag} (churn={CHURN_COUNT}, mutation={}, unbatchable={unbatchable}, \
-         no_indirect={no_indirect}, mutmat={mutmat})",
+        "run: {tag} (churn={}, mutation={}, unbatchable={unbatchable}, \
+         no_indirect={no_indirect}, mutmat={mutmat}, freeze={freeze}, \
+         late_victim={late_victim}, inactive={inactive})",
+        if scene_mode { 0 } else { CHURN_COUNT },
         match mutation {
             Mutation::None => "none",
             Mutation::Modified => "modified",
@@ -333,8 +604,31 @@ fn main() {
         }
     );
 
+    // Narrate the whole window, plus a couple of frames either side.
+    match mode {
+        Mode::FrozenView => {
+            VERBOSE_FROM.store(FREEZE_FRAME - 2, Ordering::SeqCst);
+            VERBOSE_TO.store(UNFREEZE_FRAME + 2, Ordering::SeqCst);
+            WINDOW_OPEN_AT.store(FREEZE_FRAME, Ordering::SeqCst);
+        }
+        Mode::GhostBin => {
+            VERBOSE_FROM.store(SKY_DESPAWN_FRAME - 2, Ordering::SeqCst);
+            VERBOSE_TO.store(SKY_RESPAWN_FRAME + 2, Ordering::SeqCst);
+            WINDOW_OPEN_AT.store(WINDOW_OPEN_FRAME, Ordering::SeqCst);
+        }
+        _ => {}
+    }
+
+    // The scene modes read their verdict off the sky's gradient, so the empty
+    // part of the framebuffer has to be unambiguously *not* the sky.
+    let clear = if scene_mode {
+        Color::BLACK
+    } else {
+        Color::srgb(0.04, 0.04, 0.09)
+    };
+
     let mut app = App::new();
-    app.insert_resource(ClearColor(Color::srgb(0.04, 0.04, 0.09)))
+    app.insert_resource(ClearColor(clear))
         .insert_resource(Run {
             mode,
             tag: tag.clone(),
@@ -342,6 +636,9 @@ fn main() {
             unbatchable,
             no_indirect,
             mutmat,
+            freeze,
+            late_victim,
+            inactive,
         })
         .init_resource::<FrameNo>()
         .init_resource::<ChurnEntities>()
@@ -362,6 +659,11 @@ fn main() {
                 touch_target_material,
                 churn_meshes,
                 spawn_decoy,
+                freeze_view,
+                toggle_target_visibility,
+                blank_view,
+                despawn_victim,
+                manage_sky,
                 capture,
                 maybe_exit,
             )
@@ -388,9 +690,13 @@ fn main() {
             });
     }
 
-    // The probe is passive and runs in every mode.
-    app.sub_app_mut(RenderApp)
-        .add_systems(Render, probe_bins.in_set(RenderSystems::PhaseSort));
+    // The probes are passive and run in every mode.
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        (probe_view, probe_bins)
+            .chain()
+            .in_set(RenderSystems::PhaseSort),
+    );
 
     app.run();
 }
@@ -453,6 +759,85 @@ fn decoy_quad() -> Mesh {
     )
 }
 
+/// A mesh carrying POSITION + NORMAL + UV_0 + COLOR, i.e. a 48-byte vertex.
+///
+/// `--frozen-view` builds *both* the target and the sky this way on purpose:
+/// `MeshAllocator` keys its slabs on the vertex layout, so an identical layout
+/// puts the two meshes in the same slab, and a stale `first_vertex_index` still
+/// lands on real vertices instead of past the end of the buffer.
+fn fat_mesh(
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+) -> Mesh {
+    let vertex_count = positions.len();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; vertex_count]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// A green quad of half-size `half` in the 48-byte layout. 4 vertices, 6
+/// indices. `--frozen-view`'s target (half 1.0) and `--ghost-bin`'s tiles
+/// (half `TILE_HALF`) are both this.
+fn fat_quad(half: f32, brightness: f32) -> Mesh {
+    fat_mesh(
+        vec![
+            [-half, -half, 0.0],
+            [half, -half, 0.0],
+            [half, half, 0.0],
+            [-half, half, 0.0],
+        ],
+        vec![[0.0, brightness, 0.0, 1.0]; 4],
+        vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+        vec![0, 1, 2, 0, 2, 3],
+    )
+}
+
+/// The sky: a quad with a three-stop vertical gradient in vertex colours,
+/// scaled up by its transform until it covers the viewport. 6 vertices and 12
+/// indices, i.e. deliberately *not* the same counts as the quads it shares a
+/// slab with — so a draw that reads the sky's `first_vertex_index` /
+/// `index_count` cannot possibly be mistaken for a correct one.
+fn sky_quad() -> Mesh {
+    let (x, y, z) = (SKY_HALF_WIDTH, SKY_HALF_HEIGHT, SKY_LOCAL_Z);
+    let top = [0.03, 0.06, 0.45, 1.0];
+    let middle = [0.25, 0.05, 0.50, 1.0];
+    let bottom = [0.75, 0.30, 0.02, 1.0];
+    fat_mesh(
+        vec![
+            [-x, y, z],
+            [x, y, z],
+            [-x, 0.0, z],
+            [x, 0.0, z],
+            [-x, -y, z],
+            [x, -y, z],
+        ],
+        vec![top, top, middle, middle, bottom, bottom],
+        vec![
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 0.5],
+            [1.0, 0.5],
+            [0.0, 1.0],
+            [1.0, 1.0],
+        ],
+        vec![0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5],
+    )
+}
+
+/// The sky's transform: far behind everything, and scaled up.
+fn sky_transform() -> Transform {
+    Transform::from_xyz(0.0, 0.0, SKY_Z).with_scale(Vec3::splat(SKY_SCALE))
+}
+
 fn setup(
     mut commands: Commands,
     run: Res<Run>,
@@ -473,6 +858,7 @@ fn setup(
         // `InputUniformIndex` is publicly readable.
         camera.insert(NoIndirectDrawing);
     }
+    let camera_entity = camera.id();
 
     // Unlit + white base colour, so what you see is the vertex colour stored in
     // the slab at whatever offset the draw ends up reading.
@@ -485,20 +871,67 @@ fn setup(
         ..default()
     });
     commands.insert_resource(SharedMaterial(material.clone()));
+    commands.insert_resource(CameraEntity(camera_entity));
 
-    let mesh = meshes.add(target_quad(1.0));
+    let mesh = meshes.add(match run.mode {
+        Mode::FrozenView => fat_quad(1.0, 1.0),
+        Mode::GhostBin => fat_quad(TILE_HALF, 1.0),
+        _ => target_quad(1.0),
+    });
     commands.insert_resource(TargetMesh(mesh.clone()));
 
+    // The sky's mesh exists from the start even in `--frozen-view`, where the
+    // entity is only spawned mid-window: keeping the slab allocation out of the
+    // window means the only thing that moves in it is the uniform slot.
+    if matches!(run.mode, Mode::FrozenView | Mode::GhostBin) {
+        let sky_mesh = meshes.add(sky_quad());
+        commands.insert_resource(SkyMesh(sky_mesh.clone()));
+        // `--ghost-bin` needs the sky on screen from frame 1, so that the first
+        // capture is a clean reference and the corner check has something to
+        // find. `--frozen-view` spawns it inside its window instead.
+        if run.mode == Mode::GhostBin {
+            commands.spawn((
+                Sky,
+                Mesh3d(sky_mesh),
+                MeshMaterial3d(material.clone()),
+                sky_transform(),
+                NoFrustumCulling,
+            ));
+            // The tiles: same mesh asset, same material, so they and the victim
+            // share one bin. They never move and are never touched again.
+            for [x, y] in TILE_POSITIONS {
+                commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::from_xyz(x, y, 0.0),
+                ));
+            }
+        }
+    }
+
+    // `--ghost-bin`'s victim sits off to the side; everywhere else the entity
+    // under test is the thing you are meant to be looking at.
+    let target_transform = if run.mode == Mode::GhostBin {
+        Transform::from_xyz(VICTIM_X, 0.0, 0.0)
+    } else {
+        Transform::IDENTITY
+    };
     let mut target = commands.spawn((
         Target,
         Mesh3d(mesh),
         MeshMaterial3d(material),
-        Transform::IDENTITY,
+        target_transform,
     ));
     // Bug A needs `NoFrustumCulling` to dodge `calculate_bounds`. Bug B needs
     // the entity to stay a normal, CPU-culled, frustum-culled citizen: it must
     // sit in the view's `VisibleEntities` list so nothing dequeues it from the
     // bin while we lie about its `ViewVisibility`.
+    //
+    // Bug B' wants it too, for a different reason: re-inserting `Camera` also
+    // wipes `computed.clip_from_view`, so the main world's frustum is garbage
+    // for the length of the freeze. `NoFrustumCulling` keeps the run about the
+    // *deliberate* `Visibility` toggle rather than about a side effect — and it
+    // is what a sky quad or a fullscreen backdrop carries anyway.
     if !matches!(run.mode, Mode::Culled | Mode::BinStale | Mode::Rebind) {
         target.insert(NoFrustumCulling);
     }
@@ -526,7 +959,11 @@ fn replace_target_mesh(
     }
     let brightness = 0.6 + 0.4 * ((frame.0 % 60) as f32 / 60.0);
     let id = target.0.id();
-    let fresh = target_quad(brightness);
+    let fresh = match run.mode {
+        Mode::FrozenView => fat_quad(1.0, brightness),
+        Mode::GhostBin => fat_quad(TILE_HALF, brightness),
+        _ => target_quad(brightness),
+    };
 
     if run.mutation == Mutation::Modified {
         // The entry is live, so this replaces it: `AssetEvent::Modified`.
@@ -573,6 +1010,13 @@ fn churn_meshes(
     material: Res<SharedMaterial>,
     frame: Res<FrameNo>,
 ) {
+    // `--frozen-view` keeps the scene down to two mesh entities: the uniform
+    // free list is LIFO, and a deterministic hand-off of the target's slot to
+    // the sky is only deterministic if nothing else is freeing slots.
+    if run.mode == Mode::FrozenView {
+        return;
+    }
+
     // Despawning drops the last strong handle, so the mesh assets are freed.
     for entity in churn.0.drain(..) {
         commands.entity(entity).despawn();
@@ -677,6 +1121,266 @@ fn force_hide_target(
     println!("frame {}: forced ViewVisibility::HIDDEN on the target", frame.0);
 }
 
+/// `--frozen-view`: freeze the render-world view, then thaw it. No render-world
+/// component is written; both halves go through components an app owns.
+///
+/// **Freezing** re-inserts the `Camera` component. Any `Camera` value an app
+/// builds carries a default `ComputedCameraValues`, so this resets
+/// `computed.target_info` to `None` — and `camera_system` does not put it back,
+/// because its recompute is gated on window/image events, `Camera::is_added`
+/// (false for a re-insert), `Projection` changes and viewport changes
+/// (`bevy_render-0.19.1/src/camera.rs:387-392`). From the next extraction on,
+/// `extract_cameras` takes the `if let` at `camera.rs:555` with all three
+/// `Option`s unmatched and its missing `else` leaves `ExtractedView` and
+/// `RenderExtractedVisibleEntities` untouched.
+///
+/// **Thawing** writes `Projection`, which is what a field-of-view slider does.
+/// That trips `camera_projection.is_changed()`, `camera_system` recomputes
+/// `target_info`, and extraction resumes on the next frame.
+fn freeze_view(
+    mut commands: Commands,
+    run: Res<Run>,
+    frame: Res<FrameNo>,
+    camera: Res<CameraEntity>,
+    mut projections: Query<&mut Projection>,
+) {
+    if run.mode != Mode::FrozenView || !run.freeze {
+        return;
+    }
+    if frame.0 == FREEZE_FRAME {
+        commands.entity(camera.0).insert(Camera {
+            // Exactly the settings the camera already had; the point is the
+            // re-insert itself, which an app does to change `order`,
+            // `is_active`, `clear_color`, `output_mode`...
+            is_active: true,
+            order: 0,
+            ..default()
+        });
+        println!(
+            "frame {}: re-inserted Camera -> computed.target_info = None (view freezes next extract)",
+            frame.0
+        );
+    }
+    if frame.0 == UNFREEZE_FRAME {
+        for mut projection in &mut projections {
+            // Any write is enough; keep the value identical so nothing else
+            // about the run changes.
+            projection.set_changed();
+        }
+        println!(
+            "frame {}: touched Projection -> camera_system recomputes target_info (view thaws)",
+            frame.0
+        );
+    }
+}
+
+/// `--frozen-view`: the legitimate half of the scenario — the game hides an
+/// object and shows it again, through `Visibility` and nothing else.
+///
+/// `check_visibility` turns that into `ViewVisibility`, extraction frees the
+/// entity's `MeshInputUniform` slot on the way out and hands it a different one
+/// on the way back. With the view frozen, the bin never hears about either.
+fn toggle_target_visibility(
+    run: Res<Run>,
+    frame: Res<FrameNo>,
+    mut targets: Query<&mut Visibility, With<Target>>,
+) {
+    if run.mode != Mode::FrozenView {
+        return;
+    }
+    let next = match frame.0 {
+        FV_HIDE_FRAME => Visibility::Hidden,
+        FV_SHOW_FRAME => Visibility::Inherited,
+        _ => return,
+    };
+    for mut visibility in &mut targets {
+        *visibility = next;
+    }
+    println!("frame {}: target Visibility::{next:?}", frame.0);
+}
+
+/// Spawns and despawns the sky.
+///
+/// `--frozen-view` spawns it once, inside the freeze window. `--ghost-bin` has
+/// it on screen from the start, then despawns it *before* the window and brings
+/// it back *after* it: the uniform free list is LIFO, so the order is what
+/// makes the sky pop the victim's slot rather than its own.
+///
+/// It carries `NoFrustumCulling` because a sky quad does, and because in
+/// `--frozen-view` the re-inserted `Camera` leaves the main world's frustum
+/// garbage until the thaw.
+fn manage_sky(
+    mut commands: Commands,
+    run: Res<Run>,
+    frame: Res<FrameNo>,
+    sky_mesh: Option<Res<SkyMesh>>,
+    material: Res<SharedMaterial>,
+    existing: Query<Entity, With<Sky>>,
+) {
+    let Some(sky_mesh) = sky_mesh else {
+        return;
+    };
+    let spawn_frame = match run.mode {
+        Mode::FrozenView => FV_SKY_FRAME,
+        Mode::GhostBin => SKY_RESPAWN_FRAME,
+        _ => return,
+    };
+
+    if run.mode == Mode::GhostBin && frame.0 == SKY_DESPAWN_FRAME {
+        for sky in &existing {
+            commands.entity(sky).despawn();
+            println!("frame {}: despawned sky {sky}", frame.0);
+        }
+        return;
+    }
+
+    if frame.0 != spawn_frame {
+        return;
+    }
+    let sky = commands
+        .spawn((
+            Sky,
+            Mesh3d(sky_mesh.0.clone()),
+            MeshMaterial3d(material.0.clone()),
+            sky_transform(),
+            NoFrustumCulling,
+        ))
+        .id();
+    SKY_BITS.store(sky.to_bits(), Ordering::SeqCst);
+    println!("frame {}: spawned sky {sky}", frame.0);
+}
+
+/// `--ghost-bin`: take the view away for a few frames and give it back, without
+/// touching anything in the render world.
+///
+/// The default route sets the camera's `RenderTarget` to a **zero-sized**
+/// target. `extract_cameras` then reaches `camera.rs:566-571` and *removes*
+/// `ExtractedView` / `RenderVisibleEntities` — exactly the branch a minimized
+/// window takes, `Resized(0, 0)` having put a zero size in `target_info`. The
+/// phase itself survives, because `extract_core_3d_camera_phases` only drops
+/// phases for cameras that went `is_active == false`.
+///
+/// `--inactive` takes that other route instead, and is a control rather than a
+/// second repro: `extract_cameras` removes the same components
+/// (`camera.rs:544-549`), but `extract_core_3d_camera_phases` also drops the
+/// whole `Opaque3d` phase for the view (`core_3d/mod.rs:507`, `:529`), bins
+/// included — so there is nothing left to keep a ghost in.
+///
+/// Either way `camera_system` has to be told to recompute `target_info`, and a
+/// `Projection` write — what a field-of-view slider does — is what does it: a
+/// bare `RenderTarget` swap is not one of its triggers
+/// (`bevy_render-0.19.1/src/camera.rs:387-392`).
+fn blank_view(
+    run: Res<Run>,
+    frame: Res<FrameNo>,
+    mut cameras: Query<(&mut Camera, &mut RenderTarget, &mut Projection)>,
+) {
+    if run.mode != Mode::GhostBin || !run.freeze {
+        return;
+    }
+    let open = frame.0 == WINDOW_OPEN_FRAME;
+    let close = frame.0 == WINDOW_CLOSE_FRAME;
+    if !open && !close {
+        return;
+    }
+    for (mut camera, mut target, mut projection) in &mut cameras {
+        if run.inactive {
+            camera.is_active = !open;
+        } else if open {
+            *target = RenderTarget::None { size: UVec2::ZERO };
+        } else {
+            *target = RenderTarget::Window(WindowRef::Primary);
+        }
+        projection.set_changed();
+    }
+    println!(
+        "frame {}: view {} ({})",
+        frame.0,
+        if open { "removed" } else { "restored" },
+        if run.inactive {
+            "is_active branch"
+        } else {
+            "zero-sized target branch"
+        },
+    );
+}
+
+/// `--ghost-bin`: despawn the victim, normally, with `Commands::despawn`.
+///
+/// Inside the window that is all it takes: extraction frees the victim's
+/// uniform slot, but `queue_material_meshes` has no view to iterate, so nothing
+/// removes it from its bin and `clear_dirty_specializations` drops the fact
+/// that it ever went away.
+fn despawn_victim(
+    mut commands: Commands,
+    run: Res<Run>,
+    frame: Res<FrameNo>,
+    victims: Query<Entity, With<Target>>,
+) {
+    if run.mode != Mode::GhostBin {
+        return;
+    }
+    let due = if run.late_victim {
+        LATE_VICTIM_FRAME
+    } else {
+        VICTIM_DESPAWN_FRAME
+    };
+    if frame.0 != due {
+        return;
+    }
+    for victim in &victims {
+        commands.entity(victim).despawn();
+        println!("frame {}: despawned victim {victim}", frame.0);
+    }
+}
+
+/// Reports what `extract_cameras` did to each view this frame, and what the
+/// visibility diff made of it.
+///
+/// `Ref<ExtractedCamera>::is_changed()` is the whole proof of the no-`else`
+/// branch: `extract_cameras` re-inserts `ExtractedCamera` on every frame it
+/// processes a camera, so a frame where it reads false is a frame the camera
+/// fell through the `if let`. `added` / `removed` come straight out of
+/// `RenderVisibleEntitiesClass`, which is exactly what `iter_to_queue` and
+/// `iter_to_dequeue` consult. Passive; runs in every mode.
+fn probe_view(views: Query<(Ref<ExtractedCamera>, &RenderVisibleEntities)>) {
+    let frame = MAIN_FRAME.load(Ordering::Relaxed);
+    let target_bits = TARGET_BITS.load(Ordering::Relaxed);
+
+    for (camera, visible) in &views {
+        let rewritten = camera.is_changed();
+        if !rewritten {
+            FROZEN_FRAMES.fetch_add(1, Ordering::SeqCst);
+        }
+        let Some(class) = visible.get::<Mesh3d>() else {
+            continue;
+        };
+        let added = class.added_entities.len();
+        let removed = class.removed_entities.len();
+        let listed = class.entities_cpu_culling.len();
+        let target_listed = class
+            .entities_cpu_culling
+            .iter()
+            .any(|(_, main_entity)| main_entity.id().to_bits() == target_bits);
+        if !rewritten && added == 0 && removed == 0 {
+            MUTE_DIFF_FRAMES.fetch_add(1, Ordering::SeqCst);
+        }
+        if verbose(frame) {
+            eprintln!(
+                "VIEW frame={frame} extracted_view_rewritten={rewritten} listed={listed} \
+                 added={added} removed={removed} target_listed={target_listed}"
+            );
+            PROBE_LINES.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// True inside the narrated window, and once every 120 frames outside it.
+fn verbose(frame: u32) -> bool {
+    (frame >= VERBOSE_FROM.load(Ordering::Relaxed) && frame <= VERBOSE_TO.load(Ordering::Relaxed))
+        || frame % 120 == 0
+}
+
 /// Compares the `InputUniformIndex` cached in every batchable `Opaque3d` bin
 /// with the live one in `RenderMeshInstances`. Passive; runs in every mode.
 fn probe_bins(
@@ -724,13 +1428,20 @@ fn probe_bins(
                     }
                     None => {
                         // The bin still lists an entity the render world no
-                        // longer has any mesh instance for at all.
+                        // longer has any mesh instance for at all. Name whoever
+                        // owns the slot it is still pointing at: that is the
+                        // live uniform the ghost's draw reads.
                         let missing = PROBE_MISSING.fetch_add(1, Ordering::SeqCst) + 1;
                         if should_log(missing, frame) {
+                            let owner = owner_of_slot(&instances, cached.0);
                             eprintln!(
-                                "BIN-ORPHAN frame={frame} entity={} cached={} live=<absent>",
+                                "BIN-ORPHAN frame={frame} entity={} cached={} live=<absent> \
+                                 cached_slot_owner={}",
                                 describe(*main_entity),
                                 cached.0,
+                                owner
+                                    .map(describe)
+                                    .unwrap_or_else(|| "<none>".to_string()),
                             );
                         }
                     }
@@ -738,6 +1449,8 @@ fn probe_bins(
             }
         }
     }
+
+    track_slots(&instances, frame);
 
     if stale_here > 0 {
         STALE_FRAMES.fetch_add(1, Ordering::SeqCst);
@@ -758,6 +1471,73 @@ fn probe_bins(
     }
 }
 
+/// Follows the live `MeshInputUniform` slot of the target and of the sky.
+///
+/// This is what the multidraw path leaves readable. Its cached bin indices live
+/// in `RenderMultidrawableBatchSet::gpu_buffers`, which is `pub(crate)`, so
+/// `BIN-STALE` can only be printed on the batchable path (`--no-indirect`). The
+/// slot ledger still names the crime: `QUEUED_SLOT` is the slot the target held
+/// the last time anything could have queued it — i.e. before the view froze —
+/// and `SLOT-STOLEN` fires on every frame the sky is sitting on that slot while
+/// the target has moved elsewhere.
+fn track_slots(instances: &RenderMeshInstances, frame: u32) {
+    let target = live_slot_of(instances, TARGET_BITS.load(Ordering::Relaxed));
+    let sky = live_slot_of(instances, SKY_BITS.load(Ordering::Relaxed));
+
+    if let Some(target) = target {
+        let previous = TARGET_SLOT.swap(target, Ordering::SeqCst);
+        if previous != target {
+            if previous != u32::MAX {
+                eprintln!("SLOT-MOVE frame={frame} entity=target {previous} -> {target}");
+                PROBE_LINES.fetch_add(1, Ordering::SeqCst);
+            }
+            // Before the window, every slot change is followed by a re-queue,
+            // so the bin's copy tracks it. Once the view is gone, this stops
+            // being true and the last value is the one the bin is stuck with.
+            if frame < WINDOW_OPEN_AT.load(Ordering::Relaxed) {
+                QUEUED_SLOT.store(target, Ordering::SeqCst);
+            }
+        }
+    }
+    if let Some(sky) = sky {
+        let previous = SKY_SLOT.swap(sky, Ordering::SeqCst);
+        if previous != sky && previous == u32::MAX {
+            eprintln!("SLOT-TAKEN frame={frame} entity=sky slot={sky}");
+            PROBE_LINES.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let queued = QUEUED_SLOT.load(Ordering::SeqCst);
+    if queued != u32::MAX && sky == Some(queued) && target != Some(queued) {
+        let hits = SLOT_STOLEN_FRAMES.fetch_add(1, Ordering::SeqCst) + 1;
+        if should_log(hits, frame) {
+            eprintln!(
+                "SLOT-STOLEN frame={frame} bin_still_points_at={queued} owner_now=sky \
+                 target_live={} ({})",
+                target
+                    .map(|slot| slot.to_string())
+                    .unwrap_or_else(|| "<absent>".to_string()),
+                if hits == 1 { "first" } else { "sampled" },
+            );
+        }
+    }
+}
+
+/// The live uniform slot of the entity whose `Entity::to_bits` is `bits`.
+fn live_slot_of(instances: &RenderMeshInstances, bits: u64) -> Option<u32> {
+    if bits == u64::MAX {
+        return None;
+    }
+    let RenderMeshInstances::GpuBuilding(gpu) = instances else {
+        return None;
+    };
+    gpu.keys()
+        .copied()
+        .find(|entity| entity.id().to_bits() == bits)
+        .and_then(|entity| instances.render_mesh_queue_data(entity))
+        .map(|data| data.current_uniform_index.0)
+}
+
 /// First ten of a kind, then one every 120 frames — enough to prove persistence
 /// without drowning the log.
 fn should_log(count: u32, frame: u32) -> bool {
@@ -768,20 +1548,31 @@ fn should_log(count: u32, frame: u32) -> bool {
     yes
 }
 
+/// Renders a slot number, or `none` for the never-set sentinel.
+fn show_slot(slot: u32) -> String {
+    if slot == u32::MAX {
+        "none".to_string()
+    } else {
+        slot.to_string()
+    }
+}
+
 fn max_store(cell: &AtomicU32, value: u32) {
     let _ = cell.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
         (value > cur).then_some(value)
     });
 }
 
-/// Names an entity as `target` / `decoy` / raw id, so a `BIN-STALE` line reads
-/// as an accusation rather than as a pair of numbers.
+/// Names an entity as `target` / `decoy` / `sky` / raw id, so a `BIN-STALE` line
+/// reads as an accusation rather than as a pair of numbers.
 fn describe(entity: MainEntity) -> String {
     let bits = entity.id().to_bits();
     if bits == TARGET_BITS.load(Ordering::Relaxed) {
         format!("{}=target", entity.id())
     } else if bits == DECOY_BITS.load(Ordering::Relaxed) {
         format!("{}=decoy", entity.id())
+    } else if bits == SKY_BITS.load(Ordering::Relaxed) {
+        format!("{}=sky", entity.id())
     } else {
         format!("{}", entity.id())
     }
@@ -811,16 +1602,25 @@ fn capture(mut commands: Commands, frame: Res<FrameNo>, run: Res<Run>) {
     PENDING.fetch_add(1, Ordering::SeqCst);
     commands
         .spawn(Screenshot::primary_window())
-        .observe(verdict(f))
+        .observe(verdict(f, run.mode))
         .observe(save_to_disk(path));
 }
 
-/// Counts the target's green in the middle of the screen and magenta anywhere.
+/// Counts the target's green in the middle of the screen, magenta anywhere, and
+/// — for `--frozen-view` — the sky's gradient in the middle of the screen.
 ///
-/// Both failure shapes count as corruption: borrowed churn geometry (magenta
-/// everywhere, bug A) and a target that has simply stopped appearing because it
-/// is being drawn from someone else's uniform (no green in the middle, bug B).
-fn verdict(frame: u32) -> impl FnMut(On<ScreenshotCaptured>) {
+/// Three failure shapes count as corruption: borrowed churn geometry (magenta
+/// everywhere, bug A); a target that has simply stopped appearing because it is
+/// being drawn from someone else's uniform (no green in the middle, bug B); and
+/// a target that has *become the sky* (the gradient in the middle, bug B').
+///
+/// The scene modes ignore the magenta count — they have no churn geometry.
+/// `--frozen-view` reads its verdict off the green alone; `--ghost-bin` also
+/// requires the four screen corners to still be sky, because the corruption has
+/// two shapes there and only one of them empties the middle (see the module
+/// docs on the mesh election).
+fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
+    let scene_mode = matches!(mode, Mode::FrozenView | Mode::GhostBin);
     move |captured: On<ScreenshotCaptured>| {
         let img = &captured.image;
         let (w, h) = (
@@ -833,8 +1633,15 @@ fn verdict(frame: u32) -> impl FnMut(On<ScreenshotCaptured>) {
         let (x0, x1) = ((w * 2) / 5, (w * 3) / 5);
         let (y0, y1) = ((h * 2) / 5, (h * 3) / 5);
 
+        // The four corners, 8% x 8% each: in a clean scene mode capture they see
+        // nothing but the sky.
+        let (cx, cy) = ((w * 8) / 100, (h * 8) / 100);
+
         let mut center_total = 0u32;
         let mut center_green = 0u32;
+        let mut center_sky = 0u32;
+        let mut corner_total = 0u32;
+        let mut corner_sky = 0u32;
         let mut magenta = 0u32;
         for y in 0..h {
             for x in 0..w {
@@ -844,6 +1651,9 @@ fn verdict(frame: u32) -> impl FnMut(On<ScreenshotCaptured>) {
                 let c = c.to_srgba();
                 let is_green = c.green > 0.45 && c.red < 0.30 && c.blue < 0.30;
                 let is_magenta = c.red > 0.45 && c.blue > 0.45 && c.green < 0.35;
+                // The scene modes clear to black, so anything lit that isn't
+                // green is the sky's gradient.
+                let is_sky = !is_green && c.red + c.green + c.blue > 0.35;
                 if is_magenta {
                     magenta += 1;
                 }
@@ -852,12 +1662,25 @@ fn verdict(frame: u32) -> impl FnMut(On<ScreenshotCaptured>) {
                     if is_green {
                         center_green += 1;
                     }
+                    if is_sky {
+                        center_sky += 1;
+                    }
+                }
+                if (x < cx || x >= w - cx) && (y < cy || y >= h - cy) {
+                    corner_total += 1;
+                    if is_sky {
+                        corner_sky += 1;
+                    }
                 }
             }
         }
 
         let pct = 100.0 * center_green as f32 / center_total.max(1) as f32;
-        let ok = pct >= 90.0 && magenta == 0;
+        let sky_pct = 100.0 * center_sky as f32 / center_total.max(1) as f32;
+        let corner_pct = 100.0 * corner_sky as f32 / corner_total.max(1) as f32;
+        let ok = pct >= 90.0
+            && (scene_mode || magenta == 0)
+            && (mode != Mode::GhostBin || corner_pct >= 90.0);
         if ok {
             GOOD_COUNT.fetch_add(1, Ordering::SeqCst);
         } else {
@@ -866,10 +1689,18 @@ fn verdict(frame: u32) -> impl FnMut(On<ScreenshotCaptured>) {
                 (frame < cur).then_some(frame)
             });
         }
-        println!(
-            "frame {frame}: center_green={pct:.1}% magenta_px={magenta} -> {}",
-            if ok { "OK" } else { "CORRUPTED" }
-        );
+        if scene_mode {
+            println!(
+                "frame {frame}: center_green={pct:.1}% center_sky={sky_pct:.1}% \
+                 corner_sky={corner_pct:.1}% -> {}",
+                if ok { "OK" } else { "CORRUPTED" }
+            );
+        } else {
+            println!(
+                "frame {frame}: center_green={pct:.1}% magenta_px={magenta} -> {}",
+                if ok { "OK" } else { "CORRUPTED" }
+            );
+        }
         PENDING.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -908,6 +1739,16 @@ fn maybe_exit(frame: Res<FrameNo>, mut exit: MessageWriter<AppExit>, mut done: L
         MAX_BATCHABLE_ENTITIES.load(Ordering::SeqCst),
         MAX_UNBATCHABLE_BINS.load(Ordering::SeqCst),
         PROBE_LINES.load(Ordering::SeqCst),
+    );
+    println!(
+        "VIEW-SUMMARY: frozen_frames={} mute_diff_frames={} slot_stolen_frames={} \
+         bin_queued_slot={} target_slot={} sky_slot={}",
+        FROZEN_FRAMES.load(Ordering::SeqCst),
+        MUTE_DIFF_FRAMES.load(Ordering::SeqCst),
+        SLOT_STOLEN_FRAMES.load(Ordering::SeqCst),
+        show_slot(QUEUED_SLOT.load(Ordering::SeqCst)),
+        show_slot(TARGET_SLOT.load(Ordering::SeqCst)),
+        show_slot(SKY_SLOT.load(Ordering::SeqCst)),
     );
     exit.write(AppExit::Success);
 }
