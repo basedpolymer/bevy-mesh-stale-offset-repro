@@ -1,189 +1,109 @@
-# Stale `first_vertex_index` after replacing a `Mesh` asset (bevy 0.19.1)
+# Five bevy 0.19.1 rendering defects, with deterministic reproductions
 
-An entity whose `Mesh` **asset** is replaced under the same `AssetId` — and whose
-components never change — keeps the slab offsets it was extracted with. Once the
-`MeshAllocator` hands its mesh a different offset, the entity draws a *neighbour
-mesh's* vertices, permanently.
+This repository is a self-contained bug dossier. It grew out of chasing one
+permanent rendering corruption in our game (giant flat triangles drawn
+across the screen, surviving scene changes, healed only by restart) and
+ended up isolating five distinct defects in bevy's renderer, four of them
+with deterministic, self-verifying reproductions in this repo. Everything
+was re-verified against bevy `main` at
+`b9182578165b6a7d9a2bcf62c727d616c7ccc96a` (2026-08-18): **all five are
+still present** (pinned permalinks in each report), and none of them has an
+existing upstream issue
+([duplicate search](reports/upstream-state-2026-08-18.md)).
 
-Run it:
+| bug | in one line | severity (suggested) | repro | report | proposed fix |
+| --- | --- | --- | --- | --- | --- |
+| **A** | Replacing a `Mesh` asset under the same `AssetId` (`remove` + `insert`) never re-extracts the entity — it permanently renders another mesh's vertices | medium | `cargo run` | [bug-a-stale-mesh-offset](reports/bug-a-stale-mesh-offset.md) | [one line, 2D+3D](fixes/bridge-added-events.md) |
+| **B** | A one-frame `ViewVisibility`/`VisibleEntities` desync freezes a stale `InputUniformIndex` into a retained bin forever | high (family) | `cargo run -- --bin-stale` | [bugs-b-c-retained-bin-entries](reports/bugs-b-c-retained-bin-entries.md) | directions in the report |
+| **C** | A despawn during a view-less frame (**minimized window**) leaves a permanent ghost bin entry — it draws through a stranger's uniform, or blacks out its whole batch set | high | `cargo run -- --ghost-bin` | [bugs-b-c-retained-bin-entries](reports/bugs-b-c-retained-bin-entries.md) | directions in the report |
+| **D** | The `SlabAllocator` large-object path creates its dedicated buffer unaligned under `mapped_at_creation: true` — any odd-triangle-count U16 mesh on that path panics, stock settings included | high | `cargo run --bin unaligned` | [bug-d-unaligned-slab-buffer](reports/bug-d-unaligned-slab-buffer.md) | [one line](fixes/slab-large-object-alignment.md) |
+| **E** | Re-inserting the `Camera` component kills the process two frames later (frozen view → zero-sized cluster texture → wgpu validation) | high | `cargo run -- --frozen-view` | [bug-e-camera-reinsert-crash](reports/bug-e-camera-reinsert-crash.md) | directions in the report |
+
+Bug C is the one that bit us in production; the real in-game capture is in
+[`evidence/production/`](evidence/production/) and the story is in the B/C
+report. A sixth page,
+[further-findings](reports/further-findings.md), collects source-level
+analyses that have **no** standalone repro (lost sparse-upload scatters, a
+re-extraction leak, a `mesh_index` election race, missing
+`CheckChangeTicks` observers), and
+[notes-issue-25276](reports/notes-issue-25276.md) adds three verified data
+points to the existing upstream issue
+[#25276](https://github.com/bevyengine/bevy/issues/25276).
+
+## Running the reproductions
+
+Each run of the main binary opens an 800x600 window for ~11 s, writes
+`screenshots/<mode>/frame_NNNN.png` every 60 frames, prints a verdict per
+capture and a `SUMMARY:` line, and exits by itself. A passive probe
+(`probe_bins`) compares the `InputUniformIndex` cached in each readable bin
+against the live one in `RenderMeshInstances` and prints `BIN-STALE` /
+`BIN-ORPHAN` lines plus a `PROBE-SUMMARY:`. The default GPU path here is
+multidraw, whose cached indices are not publicly readable — pass
+`--no-indirect` when you want the probe's verdict and not just the pixels.
 
 ```sh
-cargo run                # BUG:  giant magenta triangles instead of a green quad
-cargo run -- --modified  # control: mutation raises `Modified` instead
-cargo run -- --culled    # control: same as BUG but without `NoFrustumCulling`
-cargo run -- --workaround   # fix (a): `Mesh3d::set_changed()` after each swap
-cargo run -- --dedicated    # fix (b): `MeshAllocatorSettings { large_threshold: 0 }`
-```
+# Bug A + controls
+cargo run                     # BUG: giant magenta triangles instead of a green quad
+cargo run -- --modified       # control: mutation raises `Modified` instead -> clean
+cargo run -- --culled         # control: same as BUG without NoFrustumCulling -> clean
+cargo run -- --workaround     # mitigation: Mesh3d::set_changed() after each swap -> clean
+cargo run -- --dedicated      # mitigation: large_threshold: 0 -> clean (but see Bug D)
 
-A second, unrelated bug found while investigating is reproduced here too — a
-stale `InputUniformIndex` retained inside a `RenderBin` after a one-frame
-`ViewVisibility`/`VisibleEntities` desync (see `SIBLING-ISSUES.md` §1 and the
-module docs of `src/main.rs`):
-
-```sh
-cargo run -- --bin-stale                 # BUG B: the quad vanishes for good after frame ~122
+# Bug B + controls
+cargo run -- --bin-stale                 # BUG: the quad vanishes for good after frame ~122
 cargo run -- --bin-stale --no-indirect   # same, with the bin cache readable by the probe
-cargo run -- --bin-stale --unbatchable   # control: fresh index lookup, clean
-cargo run -- --bin-stale --mutate-target # control: per-frame Modified re-queues the bin, clean
-```
+cargo run -- --bin-stale --unbatchable   # control: fresh index lookup -> clean
+cargo run -- --bin-stale --mutate-target # control: per-frame Modified re-queues -> clean
 
-The third bug is the one that bit us in production — a **ghost bin entry**.
-Despawn an entity during a frame where the camera's target size is zero (the
-exact branch a **minimized window** takes in `extract_cameras`) and nothing
-ever dequeues it: `queue_material_meshes` iterates views and there is none,
-the removal record is wiped next frame, and no sweep of bins against
-`RenderMeshInstances` exists. The entry is permanent; once a respawn pops the
-dead entity's uniform slot off the LIFO free list, the ghost draws through a
-*live stranger's* uniform. Worse: on the multidraw path the ghost can be the
-batch set's **representative** entity, `DrawMesh` returns `Skip`, and one dead
-entity kills the whole batch set's draw call (see `src/main.rs` module docs,
-Bug C):
-
-```sh
-cargo run -- --ghost-bin                 # BUG C: the whole screen goes black after frame ~122
+# Bug C + controls
+cargo run -- --ghost-bin                 # BUG: the whole screen goes black (captures 180+)
 cargo run -- --ghost-bin --no-indirect   # tiles vanish, sky survives; probe prints BIN-ORPHAN
 cargo run -- --ghost-bin --no-freeze     # control: view present, the despawn dequeues -> clean
 cargo run -- --ghost-bin --late-victim   # control: despawn one frame after the window -> clean
 cargo run -- --ghost-bin --inactive      # control: is_active=false drops the phase too -> clean
-cargo run -- --frozen-view               # bonus: the no-`else` branch of extract_cameras does
-                                         #        not freeze the view - it CRASHES the app
-                                         #        (0-sized cluster texture, wgpu validation)
-```
 
-Every mode also runs a passive probe (`probe_bins`) that compares the
-`InputUniformIndex` cached in each batchable bin against the live one in
-`RenderMeshInstances` and prints `BIN-STALE` / `BIN-ORPHAN` lines plus a final
-`PROBE-SUMMARY:`. The default GPU path here is multidraw, whose cached indices
-are not publicly readable — pass `--no-indirect` when you want the probe's
-verdict and not just the pixels. `SIBLING-ISSUES.md` also documents a third
-finding (sparse `MeshInputUniform` upload losing pages, mechanism-proven, no
-standalone repro yet).
+# Bug E
+cargo run -- --frozen-view               # crashes ~2 frames after the Camera re-insert
+                                         # (note: exits with code 0 via bevy's error handler)
 
-## Bug D — unaligned dedicated buffer (separate binary)
-
-The fourth bug is a hard crash, and it lives in its own binary because it kills
-the process in the first frames rather than corrupting pixels. The
-`SlabAllocator` large-object path creates its dedicated buffer with a **raw
-`size: len`** under `mapped_at_creation: true`
-(`bevy_render-0.19.1/src/slab_allocator.rs:1014-1037`), while the general-slab
-path right above it rounds the write up to the slot size "to satisfy wgpu
-alignment requirements" (`:992-1006`). A U16 index buffer has a byte length of
-`2 x index_count`, which is `= 2 (mod 4)` for every **odd** index count — i.e.
-for every triangle list with an odd triangle count. wgpu rejects that outright.
-
-```sh
-cargo run --bin unaligned                     # BUG D: stock settings, 44 739 243 triangles
+# Bug D (own binary, since it kills the process at frame 2)
+cargo run --bin unaligned                     # stock settings, 44 739 243 triangles
 cargo run --bin unaligned -- --zero-threshold # same crash the cheap way: large_threshold = 0
 ```
 
-The default mode changes **no setting at all**: `large_threshold` defaults to
-256 MiB (`slab_allocator.rs:187`) and the allocator takes the large-object path
-as soon as `ceil(index_count / 2) * 4 >= 256 MiB`, so `134 217 729` indices
-(odd, and `3 x 44 739 243`) over three vertices is the whole recipe — index
-values may repeat, so the vertex buffer stays tiny. `--zero-threshold` is the
-one-triangle variant, and it is how we bisected this in a shipping game.
+The full mode-by-mode expectations live in the module docs of
+[`src/main.rs`](src/main.rs) and [`src/bin/unaligned.rs`](src/bin/unaligned.rs).
 
-Both modes die in frame 2 on this machine, at mesh-upload time, before anything
-is drawn (full logs in `drafts/logs/`):
+## Supporting documents
 
-```text
-ERROR bevy_render::error_handler: Caught rendering error: Validation Error
-Caused by:
-  In Device::create_buffer, label = 'large mesh slab 3 (index buffer)'
-    Buffers that are mapped at creation have to be aligned to `COPY_BUFFER_ALIGNMENT`
-
-thread 'main' panicked at wgpu-29.0.4/src/backend/wgpu_core.rs:2253:18:
-Error in Buffer::get_mapped_range: Validation Error
-Caused by:
-  Buffer with 'large mesh slab 3 (index buffer)' label is invalid
-```
-
-Note that the `--dedicated` control of the main binary sets the very same
-`large_threshold: 0` and stays clean — because its quad uses `Indices::U32`.
-Bevy has been here before: #2124 and #156 are the 2021 form of the same
-arithmetic, fixed then at the wgpu level.
-
-Each run of the **main** binary opens an 800x600 window for ~11 s, writes
-`screenshots/<mode>/frame_NNNN.png` every 60 frames, prints a verdict per
-capture, and exits by itself.
-
-## Scene
-
-* Entity **A**: a 2x2 green quad at the origin, unlit `StandardMaterial` with
-  white base colour so what you see is the vertex colour that lives in the slab.
-  Spawned once; **no component of A is ever written again**.
-* Every frame A's mesh asset is replaced with an identical quad (only the green
-  brightness cycles).
-* Every frame 64 throwaway meshes are created and destroyed. They use the same
-  vertex stride (same slab) and the same vertex count (they fit exactly in the
-  range A just freed), and they are several times out of scale and magenta.
-  Their entities sit 5000 units behind the camera, so the churn geometry is never
-  legitimately visible.
-
-## What goes wrong
-
-1. `MeshInputUniform::first_vertex_index` / `first_index_index` are snapshots of
-   the mesh's slab range, written by `RenderMeshInstanceGpuBuilder::prepare`.
-   That only runs for entities queued by `extract_meshes_for_gpu_building`, whose
-   query is filtered on `Changed<...>` of **components** — `Mesh3d`,
-   `GlobalTransform`, `ViewVisibility`, `Aabb`, ... It never looks at
-   `AssetEvent<Mesh>`. (`bevy_pbr/src/render/mesh.rs:1901`)
-2. `MeshAllocator::free_meshes` frees the range of every mesh in
-   `removed | modified | added` and `allocate_meshes` re-allocates it. The
-   extraction order comes from a `HashSet` drain, so the offsets handed out
-   change from frame to frame. (`bevy_render/src/mesh/allocator.rs:500`,
-   `render_asset.rs:333`)
-3. The GPU builds the indirect draw args from whatever the uniform still says.
-
-Two systems normally hide this, and both have to be stepped around:
-
-* `mark_3d_meshes_as_changed_if_their_assets_changed`
-  (`bevy_mesh/src/components.rs:131`) calls `set_changed()` on every `Mesh3d`
-  whose asset raised **`AssetEvent::Modified`**. The ordinary `Assets::get_mut`
-  mutation is therefore safe. Replacing the asset with `remove(id)` +
-  `insert(id, new)` raises **`Removed` then `Added`** (`assets.rs:383`) — the id
-  stays alive because the entity still holds a strong handle — and that system
-  ignores both. `--modified` is the control that proves this half.
-* `calculate_bounds` (`bevy_camera/src/visibility/mod.rs:557`) unconditionally
-  rewrites `Aabb` for `Or<(AssetChanged<Mesh3d>, Changed<Mesh3d>)>`, and
-  `AssetChanged` *does* fire on `Added`. That write marks `Aabb` changed and
-  re-extracts the entity by accident. But its query carries
-  `Without<NoFrustumCulling>`, so an entity opted out of frustum culling — a sky
-  quad, a fullscreen backdrop, which is how we hit this in a shipping game — is
-  not covered. `--culled` is the control that proves this half.
-
-## What you see, and how fast
-
-* The green quad is **gone from the very first frames** — A's stale offset points
-  into slab space that no live mesh occupies yet, so the triangles are degenerate.
-* Within roughly **half a second** (frame ~30 at 60 fps) A lands on a churn mesh's
-  vertices and the window fills with two giant stretched magenta triangles.
-* It never recovers. Every later capture is corrupted, with the triangles
-  changing shape frame to frame as the offset keeps moving.
-
-The four control modes stay a clean, centred green quad for the whole run.
-
-The per-capture verdict counts A's green in the central 20%x20% box and magenta
-anywhere:
-
-```
-frame 60: center_green=0.0% magenta_px=430934 -> CORRUPTED    # no flag
-frame 60: center_green=100.0% magenta_px=0 -> OK              # any control mode
-```
+- [`reports/validation-2026-08-18.md`](reports/validation-2026-08-18.md) —
+  a fresh, end-to-end validation run of all 15 modes at the current commit:
+  verbatim verdict lines, probe summaries, timelines, and the deviations
+  worth knowing before re-running.
+- [`reports/upstream-state-2026-08-18.md`](reports/upstream-state-2026-08-18.md)
+  — duplicate search (none found, queries listed), the state of every
+  defect on `main` with permalinks, related issues/PRs verified one by one,
+  and the threshold math behind Bug D.
+- [`evidence/`](evidence/) — curated screenshots (including the real
+  production capture) and the raw logs of the validation runs.
+  `screenshots/` is regenerated by every run and gitignored.
+- [`fixes/`](fixes/) — the two one-line patches we propose, with reasoning
+  and test shapes.
 
 ## Provenance
 
 Parts of this investigation and of the repro code were written with AI
-assistance (Claude), under human direction and review; every cited mechanism
-was checked against the 0.19.1 sources and all repro runs happened on the real
-hardware below.
+assistance (Claude), under human direction and review; every cited
+mechanism was checked against the 0.19.1 sources and all repro runs
+happened on the real hardware below.
 
 ## Verified on
 
-Windows 11 Pro (26200), Ryzen 5 2600, NVIDIA RTX 2060 (driver 610.88), bevy 0.19.1.
+Windows 11 Pro (26200), Ryzen 5 2600, NVIDIA RTX 2060 (driver 610.88),
+bevy 0.19.1 (pinned `=0.19.1`).
 
-* **Vulkan** (bevy's default pick here): as described above.
-* **DX12** (`WGPU_BACKEND=dx12`): same result. Note that pipeline compilation
-  takes ~400 frames on this backend, so *nothing* is drawn before then — in the
-  control modes the green quad simply appears late, and in the bug mode the
-  magenta triangles appear at the same point.
+* **Vulkan** (bevy's default pick here): as described throughout.
+* **DX12** (`WGPU_BACKEND=dx12`): same results. Pipeline compilation takes
+  ~400 frames on this backend, so *nothing* is drawn before then — in the
+  control modes the green quad simply appears late, and in the bug modes
+  the corruption appears at the same point.

@@ -1,0 +1,45 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.89s
+     Running `target\debug\bevy-mesh-stale-offset-repro.exe --bin-stale`
+run: bin-stale (churn=64, mutation=none, unbatchable=false, no_indirect=false, mutmat=false, freeze=true, late_victim=false, inactive=false)
+[2m2026-08-18T11:06:17.995992Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "Windows 11 Pro", kernel: "26200", cpu: "AMD Ryzen 5 2600 Six-Core Processor", core_count: "6", memory: "31.9 GiB" }
+[2m2026-08-18T11:06:18.457051Z[0m [32m INFO[0m [2mbevy_render::renderer[0m[2m:[0m AdapterInfo { name: "NVIDIA GeForce RTX 2060", vendor: 4318, device: 7944, device_type: DiscreteGpu, device_pci_bus_id: "0000:08:00.0", driver: "NVIDIA", driver_info: "610.88", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: false }
+[2m2026-08-18T11:06:18.739470Z[0m [32m INFO[0m [2mbevy_pbr::cluster[0m[2m:[0m GPU clustering is supported on this device.
+[2m2026-08-18T11:06:18.739552Z[0m [32m INFO[0m [2mbevy_render::batching::gpu_preprocessing[0m[2m:[0m GPU preprocessing is fully supported on this device.
+[2m2026-08-18T11:06:18.740302Z[0m [32m INFO[0m [2mbevy_winit::system[0m[2m:[0m Creating new window mesh stale offset repro [bin-stale] (69v0)
+frame 60: center_green=100.0% magenta_px=0 -> OK
+[2m2026-08-18T11:06:19.622929Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0060.png
+VIEW frame=120 extracted_view_rewritten=true listed=1 added=0 removed=0 target_listed=true
+PROBE frame=120 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+frame 121: forced ViewVisibility::HIDDEN on the target
+frame 122: spawned decoy 579v30
+frame 122: forced ViewVisibility::HIDDEN on the target
+frame 120: center_green=100.0% magenta_px=0 -> OK
+[2m2026-08-18T11:06:20.071813Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0120.png
+SLOT-MOVE frame=124 entity=target 0 -> 1
+frame 180: center_green=0.0% magenta_px=0 -> CORRUPTED
+[2m2026-08-18T11:06:20.524321Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0180.png
+VIEW frame=240 extracted_view_rewritten=true listed=2 added=0 removed=0 target_listed=true
+PROBE frame=240 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:06:20.927679Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0240.png
+frame 240: center_green=0.0% magenta_px=0 -> CORRUPTED
+[2m2026-08-18T11:06:21.379311Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0300.png
+frame 300: center_green=0.0% magenta_px=0 -> CORRUPTED
+VIEW frame=360 extracted_view_rewritten=true listed=2 added=0 removed=0 target_listed=true
+PROBE frame=360 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:06:21.838449Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0360.png
+frame 360: center_green=0.0% magenta_px=0 -> CORRUPTED
+frame 420: center_green=0.0% magenta_px=0 -> CORRUPTED
+[2m2026-08-18T11:06:22.347181Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0420.png
+VIEW frame=480 extracted_view_rewritten=true listed=2 added=0 removed=0 target_listed=true
+PROBE frame=480 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+frame 480: center_green=0.0% magenta_px=0 -> CORRUPTED
+[2m2026-08-18T11:06:22.801983Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0480.png
+frame 540: center_green=0.0% magenta_px=0 -> CORRUPTED
+[2m2026-08-18T11:06:23.258910Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0540.png
+VIEW frame=600 extracted_view_rewritten=true listed=2 added=0 removed=0 target_listed=true
+PROBE frame=600 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:06:23.665947Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/bin-stale/frame_0600.png
+frame 600: center_green=0.0% magenta_px=0 -> CORRUPTED
+SUMMARY: ok=2 corrupted=8 first_corrupted_capture=180
+PROBE-SUMMARY: bin_stale_hits=0 bin_stale_frames=0 bin_orphans=0 bin_entries_checked=0 max_multidraw_batch_sets=1 max_batchable_entities=0 max_unbatchable_bins=0 lines_printed=6
+VIEW-SUMMARY: frozen_frames=0 mute_diff_frames=0 slot_stolen_frames=0 bin_queued_slot=1 target_slot=1 sky_slot=none

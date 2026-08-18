@@ -1,0 +1,73 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.83s
+     Running `target\debug\bevy-mesh-stale-offset-repro.exe --ghost-bin --inactive`
+run: ghost-bin-inactive (churn=0, mutation=none, unbatchable=false, no_indirect=false, mutmat=false, freeze=true, late_victim=false, inactive=true)
+[2m2026-08-18T11:07:36.370083Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "Windows 11 Pro", kernel: "26200", cpu: "AMD Ryzen 5 2600 Six-Core Processor", core_count: "6", memory: "31.9 GiB" }
+[2m2026-08-18T11:07:36.838389Z[0m [32m INFO[0m [2mbevy_render::renderer[0m[2m:[0m AdapterInfo { name: "NVIDIA GeForce RTX 2060", vendor: 4318, device: 7944, device_type: DiscreteGpu, device_pci_bus_id: "0000:08:00.0", driver: "NVIDIA", driver_info: "610.88", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: false }
+[2m2026-08-18T11:07:37.135489Z[0m [32m INFO[0m [2mbevy_pbr::cluster[0m[2m:[0m GPU clustering is supported on this device.
+[2m2026-08-18T11:07:37.135572Z[0m [32m INFO[0m [2mbevy_render::batching::gpu_preprocessing[0m[2m:[0m GPU preprocessing is fully supported on this device.
+[2m2026-08-18T11:07:37.136307Z[0m [32m INFO[0m [2mbevy_winit::system[0m[2m:[0m Creating new window mesh stale offset repro [ghost-bin-inactive] (69v0)
+frame 60: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-18T11:07:38.095192Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0060.png
+VIEW frame=120 extracted_view_rewritten=true listed=11 added=0 removed=0 target_listed=true
+PROBE frame=120 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:07:38.502350Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0120.png
+frame 120: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=154 extracted_view_rewritten=true listed=11 added=0 removed=0 target_listed=true
+VIEW frame=155 extracted_view_rewritten=true listed=11 added=0 removed=0 target_listed=true
+frame 156: despawned sky 373v0
+VIEW frame=156 extracted_view_rewritten=true listed=11 added=0 removed=0 target_listed=true
+VIEW frame=157 extracted_view_rewritten=true listed=10 added=0 removed=1 target_listed=true
+VIEW frame=158 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=true
+VIEW frame=159 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=true
+frame 160: view removed (is_active branch)
+VIEW frame=160 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=true
+frame 161: despawned victim 383v0
+frame 163: view restored (is_active branch)
+VIEW frame=164 extracted_view_rewritten=true listed=9 added=9 removed=0 target_listed=false
+VIEW frame=165 extracted_view_rewritten=true listed=9 added=0 removed=0 target_listed=false
+frame 166: spawned sky 646v41
+VIEW frame=166 extracted_view_rewritten=true listed=9 added=0 removed=0 target_listed=false
+VIEW frame=167 extracted_view_rewritten=true listed=10 added=1 removed=0 target_listed=false
+SLOT-TAKEN frame=167 entity=sky slot=1
+SLOT-STOLEN frame=167 bin_still_points_at=1 owner_now=sky target_live=<absent> (first)
+VIEW frame=168 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=false
+SLOT-STOLEN frame=168 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=169 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=170 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=171 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=172 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=173 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=174 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=175 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+SLOT-STOLEN frame=176 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+frame 180: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-18T11:07:39.007084Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0180.png
+VIEW frame=240 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=false
+SLOT-STOLEN frame=240 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+PROBE frame=240 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:07:39.425045Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0240.png
+frame 240: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+frame 300: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-18T11:07:39.943524Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0300.png
+VIEW frame=360 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=false
+SLOT-STOLEN frame=360 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+PROBE frame=360 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:07:40.350195Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0360.png
+frame 360: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+frame 420: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-18T11:07:40.887410Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0420.png
+VIEW frame=480 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=false
+SLOT-STOLEN frame=480 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+PROBE frame=480 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+frame 480: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-18T11:07:41.347547Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0480.png
+[2m2026-08-18T11:07:41.919989Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0540.png
+frame 540: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=600 extracted_view_rewritten=true listed=10 added=0 removed=0 target_listed=false
+SLOT-STOLEN frame=600 bin_still_points_at=1 owner_now=sky target_live=<absent> (sampled)
+PROBE frame=600 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+[2m2026-08-18T11:07:42.439609Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-bin-inactive/frame_0600.png
+frame 600: center_green=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+SUMMARY: ok=10 corrupted=0 first_corrupted_capture=none
+PROBE-SUMMARY: bin_stale_hits=0 bin_stale_frames=0 bin_orphans=0 bin_entries_checked=0 max_multidraw_batch_sets=1 max_batchable_entities=0 max_unbatchable_bins=0 lines_printed=32
+VIEW-SUMMARY: frozen_frames=0 mute_diff_frames=0 slot_stolen_frames=453 bin_queued_slot=1 target_slot=1 sky_slot=1

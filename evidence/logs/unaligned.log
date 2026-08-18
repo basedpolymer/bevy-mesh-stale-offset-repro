@@ -1,0 +1,32 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.91s
+     Running `target\debug\unaligned.exe`
+mode: default-threshold
+  index count      : 134217729 (odd: true, triangles: 44739243)
+  index byte length: 268435458 (mod 4 = 2)
+  large_threshold  : 268435456 (stock default, untouched)
+  slot bytes       : 268435460 (>= threshold: true)
+expected: wgpu validation error in Device::create_buffer (UnalignedSize)
+[2m2026-08-18T11:16:38.136748Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "Windows 11 Pro", kernel: "26200", cpu: "AMD Ryzen 5 2600 Six-Core Processor", core_count: "6", memory: "31.9 GiB" }
+[2m2026-08-18T11:16:38.590957Z[0m [32m INFO[0m [2mbevy_render::renderer[0m[2m:[0m AdapterInfo { name: "NVIDIA GeForce RTX 2060", vendor: 4318, device: 7944, device_type: DiscreteGpu, device_pci_bus_id: "0000:08:00.0", driver: "NVIDIA", driver_info: "610.88", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: false }
+[2m2026-08-18T11:16:38.886657Z[0m [32m INFO[0m [2mbevy_pbr::cluster[0m[2m:[0m GPU clustering is supported on this device.
+[2m2026-08-18T11:16:38.886735Z[0m [32m INFO[0m [2mbevy_render::batching::gpu_preprocessing[0m[2m:[0m GPU preprocessing is fully supported on this device.
+[2m2026-08-18T11:16:38.887493Z[0m [32m INFO[0m [2mbevy_winit::system[0m[2m:[0m Creating new window unaligned dedicated buffer [default-threshold] (67v0)
+frame 1
+device limits: max_buffer_size=1099511627776 max_storage_buffer_binding_size=2147483644
+frame 2
+[2m2026-08-18T11:16:41.531138Z[0m [31mERROR[0m [2mbevy_render::error_handler[0m[2m:[0m Caught rendering error: Validation Error
+
+Caused by:
+  In Device::create_buffer, label = 'large mesh slab 3 (index buffer)'
+    Buffers that are mapped at creation have to be aligned to `COPY_BUFFER_ALIGNMENT`
+
+
+thread 'main' (23060) panicked at C:\Users\<user>\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-29.0.4\src\backend\wgpu_core.rs:2253:18:
+Error in Buffer::get_mapped_range: Validation Error
+
+Caused by:
+  Buffer with 'large mesh slab 3 (index buffer)' label is invalid
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+Encountered a panic in system `<Enable the debug feature to see the name>`!
+Encountered a panic in system `<Enable the debug feature to see the name>`!
