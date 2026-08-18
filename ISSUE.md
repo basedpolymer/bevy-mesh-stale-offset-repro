@@ -18,7 +18,7 @@ We found this hole while chasing a rare, permanent corruption in a shipping game
 
 ## Minimal reproduction
 
-Gist: <https://gist.github.com/basedpolymer/e9cbe950a0a2d461a4e10795ab627c26> (`main.rs` + `Cargo.toml` + README) — ~250 lines, `cargo run`, self-verifying (per-capture verdict lines + screenshots), exits by itself after ~11 s.
+Repo: <https://github.com/basedpolymer/bevy-mesh-stale-offset-repro> — `cargo run`, self-verifying (per-capture verdict lines + screenshots), exits by itself after ~11 s. (An earlier, now-outdated single-file version lives in [this gist](https://gist.github.com/basedpolymer/e9cbe950a0a2d461a4e10795ab627c26).)
 
 The scene: entity **A** is a small green quad (unlit, vertex colors), spawned once, **components never written again**, with `NoFrustumCulling` (it plays a sky quad). Every frame:
 

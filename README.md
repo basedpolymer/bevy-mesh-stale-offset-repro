@@ -171,6 +171,13 @@ frame 60: center_green=0.0% magenta_px=430934 -> CORRUPTED    # no flag
 frame 60: center_green=100.0% magenta_px=0 -> OK              # any control mode
 ```
 
+## Provenance
+
+Parts of this investigation and of the repro code were written with AI
+assistance (Claude), under human direction and review; every cited mechanism
+was checked against the 0.19.1 sources and all repro runs happened on the real
+hardware below.
+
 ## Verified on
 
 Windows 11 Pro (26200), Ryzen 5 2600, NVIDIA RTX 2060 (driver 610.88), bevy 0.19.1.
