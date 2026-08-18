@@ -15,6 +15,27 @@ cargo run -- --workaround   # fix (a): `Mesh3d::set_changed()` after each swap
 cargo run -- --dedicated    # fix (b): `MeshAllocatorSettings { large_threshold: 0 }`
 ```
 
+A second, unrelated bug found while investigating is reproduced here too — a
+stale `InputUniformIndex` retained inside a `RenderBin` after a one-frame
+`ViewVisibility`/`VisibleEntities` desync (see `SIBLING-ISSUES.md` §1 and the
+module docs of `src/main.rs`):
+
+```sh
+cargo run -- --bin-stale                 # BUG B: the quad vanishes for good after frame ~122
+cargo run -- --bin-stale --no-indirect   # same, with the bin cache readable by the probe
+cargo run -- --bin-stale --unbatchable   # control: fresh index lookup, clean
+cargo run -- --bin-stale --mutate-target # control: per-frame Modified re-queues the bin, clean
+```
+
+Every mode also runs a passive probe (`probe_bins`) that compares the
+`InputUniformIndex` cached in each batchable bin against the live one in
+`RenderMeshInstances` and prints `BIN-STALE` / `BIN-ORPHAN` lines plus a final
+`PROBE-SUMMARY:`. The default GPU path here is multidraw, whose cached indices
+are not publicly readable — pass `--no-indirect` when you want the probe's
+verdict and not just the pixels. `SIBLING-ISSUES.md` also documents a third
+finding (sparse `MeshInputUniform` upload losing pages, mechanism-proven, no
+standalone repro yet).
+
 Each run opens an 800x600 window for ~11 s, writes `screenshots/<mode>/frame_NNNN.png`
 every 60 frames, prints a verdict per capture, and exits by itself.
 

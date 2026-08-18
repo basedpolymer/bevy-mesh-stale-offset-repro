@@ -57,10 +57,13 @@ With both bridges out of the way, the uniform goes stale on the first swap and t
 
 The one-line candidate: make `mark_3d_meshes_as_changed_if_their_assets_changed` also match `AssetEvent::Added` — the allocator already frees/re-allocates on `added` (that is exactly the remove-then-reinsert-same-id scenario its own comment at `allocator.rs:506-510` describes), so the bridge should re-extract on it too. For genuinely new ids no entity references yet, the extra match is a no-op.
 
+For contrast: `Modified` is covered three times over, independently (the bridge; `calculate_bounds`; and the specialization re-queue, since `check_entities_needing_specialization` uses `AssetChanged<Mesh3d>`, `bevy_pbr/src/material.rs:836-847`). `Added` on a `NoFrustumCulling` entity is covered zero times.
+
 Independently, implementing the allocator TODO (preferring the just-freed range for a re-extracted mesh of the same size) would shrink the hazard class, but only the event fix closes it.
 
 ## Notes
 
 - Onset: A's quad disappears on the very first frames (stale offset pointing at not-yet-reused slab space → degenerate triangles), and the giant triangles appear once a churn mesh lands in A's old range — frame ~30 at 60 fps in the repro. The triangles change shape frame to frame as the offset keeps moving.
 - DX12 caveat for anyone re-running: pipeline compilation took ~400 frames on our machine, so nothing at all renders before that point on either mode; the verdict is meaningful only after warm-up.
-- Our original in-production sighting predates this analysis and went through the `Modified` path, which the `bevy_mesh` bridge does cover — so that incident may involve an additional window we could not pin down, or a sibling cause. The repro above is deliberately restricted to what we can prove from the 0.19.1 sources and reproduce deterministically.
+- Checked 2026-08-18: the bridge on `main` still matches only `AssetEvent::Modified` (#25019 merely parallelized the system), so this is still live.
+- Our original in-production sighting predates this analysis and went through the `Modified` path. We have since traced it the rest of the way: `Modified` turns out to be covered three times over (see above), so that incident was **not** this bug — the evidence points at a sibling defect in the sparse upload of the `MeshInputUniform` buffer (`AtomicSparseBufferVec::prepare_sparse_upload` clears the dirty bits at staging time, `sparse_buffer_vec.rs:779`, while `update_sparse_buffers` can still early-out and silently drop the upload, `:227-231`/`:235-240`/`:876-886`), which we are filing separately. The repro above is deliberately restricted to the `Removed`+`Added` hole, which we can prove from the 0.19.1 sources and reproduce deterministically.
