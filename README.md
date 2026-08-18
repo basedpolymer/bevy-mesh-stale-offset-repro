@@ -59,8 +59,53 @@ verdict and not just the pixels. `SIBLING-ISSUES.md` also documents a third
 finding (sparse `MeshInputUniform` upload losing pages, mechanism-proven, no
 standalone repro yet).
 
-Each run opens an 800x600 window for ~11 s, writes `screenshots/<mode>/frame_NNNN.png`
-every 60 frames, prints a verdict per capture, and exits by itself.
+## Bug D — unaligned dedicated buffer (separate binary)
+
+The fourth bug is a hard crash, and it lives in its own binary because it kills
+the process in the first frames rather than corrupting pixels. The
+`SlabAllocator` large-object path creates its dedicated buffer with a **raw
+`size: len`** under `mapped_at_creation: true`
+(`bevy_render-0.19.1/src/slab_allocator.rs:1014-1037`), while the general-slab
+path right above it rounds the write up to the slot size "to satisfy wgpu
+alignment requirements" (`:992-1006`). A U16 index buffer has a byte length of
+`2 x index_count`, which is `= 2 (mod 4)` for every **odd** index count — i.e.
+for every triangle list with an odd triangle count. wgpu rejects that outright.
+
+```sh
+cargo run --bin unaligned                     # BUG D: stock settings, 44 739 243 triangles
+cargo run --bin unaligned -- --zero-threshold # same crash the cheap way: large_threshold = 0
+```
+
+The default mode changes **no setting at all**: `large_threshold` defaults to
+256 MiB (`slab_allocator.rs:187`) and the allocator takes the large-object path
+as soon as `ceil(index_count / 2) * 4 >= 256 MiB`, so `134 217 729` indices
+(odd, and `3 x 44 739 243`) over three vertices is the whole recipe — index
+values may repeat, so the vertex buffer stays tiny. `--zero-threshold` is the
+one-triangle variant, and it is how we bisected this in a shipping game.
+
+Both modes die in frame 2 on this machine, at mesh-upload time, before anything
+is drawn (full logs in `drafts/logs/`):
+
+```text
+ERROR bevy_render::error_handler: Caught rendering error: Validation Error
+Caused by:
+  In Device::create_buffer, label = 'large mesh slab 3 (index buffer)'
+    Buffers that are mapped at creation have to be aligned to `COPY_BUFFER_ALIGNMENT`
+
+thread 'main' panicked at wgpu-29.0.4/src/backend/wgpu_core.rs:2253:18:
+Error in Buffer::get_mapped_range: Validation Error
+Caused by:
+  Buffer with 'large mesh slab 3 (index buffer)' label is invalid
+```
+
+Note that the `--dedicated` control of the main binary sets the very same
+`large_threshold: 0` and stays clean — because its quad uses `Indices::U32`.
+Bevy has been here before: #2124 and #156 are the 2021 form of the same
+arithmetic, fixed then at the wgpu level.
+
+Each run of the **main** binary opens an 800x600 window for ~11 s, writes
+`screenshots/<mode>/frame_NNNN.png` every 60 frames, prints a verdict per
+capture, and exits by itself.
 
 ## Scene
 

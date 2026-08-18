@@ -3,6 +3,9 @@ name = "bevy-mesh-stale-offset-repro"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# Keep a bare `cargo run` on the main repro even though `src/bin/` adds a second
+# binary (`unaligned`, Bug D).
+default-run = "bevy-mesh-stale-offset-repro"
 
 [dependencies]
 bevy = "=0.19.1"
