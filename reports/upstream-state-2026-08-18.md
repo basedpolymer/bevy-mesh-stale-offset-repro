@@ -7,6 +7,13 @@ sources, and Bevy `main`.
 - **Bevy `main` verified at** `b9182578165b6a7d9a2bcf62c727d616c7ccc96a`
   ("Add a static hint of whether the summary tick is present or not (#25429)",
   2026-08-18T07:19:19Z).
+- **Bug F is not covered by this page** — it was isolated later. Its own
+  upstream check, against `main` at
+  `edfb9ac73fd3d28bb501f26cf80325191db1fb19` (2026-08-23), lives in
+  [`bug-f-sorted-phase-ghost.md`](bug-f-sorted-phase-ghost.md)
+  §Upstream state. The duplicate search below was run for the bug-C family
+  and its nearest neighbours (#25163 / #25253 / #25365) are the same ones bug
+  F has to be distinguished from.
 - **`bevy 0.19.1` was published** 2026-08-13T00:07:22Z. Two `main` merges from
   2026-08-11 (#25253, #24971) are therefore *not* in it — see §2.
 

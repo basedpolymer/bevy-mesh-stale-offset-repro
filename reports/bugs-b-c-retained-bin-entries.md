@@ -167,6 +167,14 @@ bug; the probe reads the bins directly. On the default multidraw path the
 cached indices are `pub(crate)` — pass `--no-indirect` for probe
 visibility.
 
+**The sorted twin**: the same window and the same missing dequeue produce a
+permanent item in the retained `Transparent3d` phase, where the consequence
+is different in kind — the ghost keeps the `batch_range` of the batch it used
+to lead and `render_range`'s stride skips the live items behind it. Separate
+report and separate repro:
+[`bug-f-sorted-phase-ghost.md`](bug-f-sorted-phase-ghost.md)
+(`cargo run -- --ghost-sorted`). Fix direction (a) below covers both.
+
 **Workaround we ship**: an `ExtractSchedule` system reading
 `Extract<RemovedComponents<Mesh3d>>` and calling
 `BinnedRenderPhase::remove(main_entity)` on every retained binned phase of

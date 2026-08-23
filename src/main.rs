@@ -144,6 +144,76 @@
 //! (`bevy_core_pipeline-0.19.1/src/core_3d/mod.rs:507`, `:529`), so there is
 //! nothing left for a ghost to live in.
 //!
+//! # Bug F — the same ghost in a *sorted* phase eats its live neighbours
+//!
+//! `SortedRenderPhase` is retained too since 0.19
+//! (`add_retained`, `bevy_render-0.19.1/src/render_phase/mod.rs:1813`;
+//! `ViewSortedRenderPhases::prepare_for_new_frame` drains only
+//! `transient_items`, `:1587-1601`), it is reached through the exact same
+//! view-less window as bug C, and its only dequeue is the same one
+//! (`transparent_phase.remove(Entity::PLACEHOLDER, main_entity)`,
+//! `bevy_pbr-0.19.1/src/material.rs:1164`, inside the loop over
+//! `views: Query<(&ExtractedView, &RenderVisibleEntities)>`, `:1127`). So a
+//! translucent mesh despawned while the window is minimized leaves a permanent
+//! item in `Transparent3d` — and there the consequence is worse than a wrong
+//! uniform, because sorted phases walk their items by *stride*:
+//!
+//! 1. The batcher skips an item it has no `RenderMeshInstance` for with a bare
+//!    `continue` (`batching/gpu_preprocessing.rs:1626-1637`) that does **not**
+//!    reset the item's `batch_range` — the range stays whatever `flush` wrote
+//!    on the last frame the entity was alive (`:1496-1507`).
+//! 2. `SortedRenderPhase::render_range` (`render_phase/mod.rs:1886-1896`)
+//!    draws the item and then advances by `batch_range.len()`. The ghost's own
+//!    draw is harmless — `DrawMesh` cannot resolve its mesh and returns `Skip`
+//!    (`bevy_pbr-0.19.1/src/render/mesh.rs:4450-4452`) — but the *stride* is
+//!    not: a ghost whose stale range is `N` long swallows the `N-1` **live**
+//!    items that follow it in the sorted order. Nothing draws them; they are
+//!    simply gone.
+//!
+//! A ghost only bites if it was a batch representative, i.e. if its stale
+//! `batch_range` is 2 or more; a length-1 ghost advances the cursor by one and
+//! is inert. `--ghost-sorted --single` is that control, and it changes nothing
+//! else in the scene: it puts `NoAutomaticBatching` on the entity that is about
+//! to die, so its flushed range is `0..1` instead of `0..3`.
+//!
+//! `--ghost-sorted` builds the smallest scene that shows it: one opaque sky, and
+//! a three-instance batch of `AlphaMode::Blend` panes sharing one mesh and one
+//! material. The ghost is the *farthest* of the three (back-to-front means an
+//! ascending sort on view-space Z, `core_3d/mod.rs:426-434`), so it is the batch
+//! representative and the first item; it is also parked off-screen with
+//! `NoFrustumCulling`, so it never paints a pixel of its own and everything the
+//! run shows comes from its effect on the other two. Those two are the live
+//! victims: they tile the middle of the screen and must survive.
+//!
+//! A second consequence is visible in the source but *not* forced by this repro,
+//! so it is reported as such: the walk resumes at `ghost_index + N`, which is
+//! only the next batch representative as long as the phase has kept the same
+//! item count. Land on a batch *member* instead and you draw its mesh through
+//! whatever `batch_range` / `extra_index` that member still carries — and a
+//! retained `PhaseItemExtraIndex::IndirectParametersIndex` names slots that
+//! `clear_indirect_parameters_buffers` (`gpu_preprocessing.rs:2642-2646`) and
+//! `allocate` (`:1691-1692`, `:1717-1718`) have handed to a different batch this
+//! frame, so `multi_draw_indexed_indirect` reads another batch's parameters
+//! (`mesh.rs:4488-4546`).
+//!
+//! ## The sorted probe
+//!
+//! `probe_sorted` runs in the render app at `RenderSystems::PrepareBindGroups`,
+//! i.e. *after* `batch_and_prepare_sorted_render_phase`, so it reads the exact
+//! `batch_range`s `render_range` is about to consume. `SortedRenderPhase::items`
+//! is `pub`, so unlike the binned probe it has no blind spot on the multidraw
+//! path. For each view it:
+//!
+//! * names every item the render world has no mesh instance for —
+//!   `SORTED-GHOST frame=… index=… entity=… batch_range=… extra_index=…`;
+//! * replays `render_range`'s walk (land, draw, `index += batch_range.len()`),
+//!   marking instance slots only for items that are actually alive, since a
+//!   ghost's draw returns `Skip`, and reports every live item whose instance is
+//!   never drawn as `SORTED-SWALLOWED`;
+//! * reports a live item that is landed on with a `batch_range` that does not
+//!   start at its own instance slot as `SORTED-MISDRAW` (the second consequence
+//!   above; expected to stay at 0 in this repro).
+//!
 //! # The no-`else` branch of `extract_cameras`, and why `--frozen-view` stops there
 //!
 //! `extract_cameras` also has an `if let` with **no `else`**
@@ -183,6 +253,9 @@
 //! | `--ghost-bin --no-freeze` | same timeline, view never leaves | clean (the despawn is dequeued) |
 //! | `--ghost-bin --late-victim` | despawn one frame *after* the window | clean (ditto) |
 //! | `--ghost-bin --inactive` | same window via `is_active = false` | clean (the phase is dropped too) |
+//! | `--ghost-sorted` | same window, but the victim is one of three batched `AlphaMode::Blend` panes | **CORRUPTED** (bug F) |
+//! | `--ghost-sorted --no-freeze` | same timeline, view never leaves | clean (the despawn is dequeued) |
+//! | `--ghost-sorted --single` | ditto but the victim is `NoAutomaticBatching`, so its stale range is `0..1` | clean (a length-1 ghost is inert) |
 //! | `--frozen-view` | `Camera` re-insert; the no-`else` branch | validation error, app quits |
 //! | `--rebind` | material-allocator churn, mesh `Modified` every frame | clean, measured |
 //! | `--rebind --static-target` | ditto with the target's mesh left alone | clean, measured |
@@ -227,7 +300,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, VisibilitySystems};
 use bevy::camera::RenderTarget;
-use bevy::core_pipeline::core_3d::Opaque3d;
+use bevy::core_pipeline::core_3d::{Opaque3d, Transparent3d};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::RenderMeshInstances;
@@ -235,7 +308,9 @@ use bevy::prelude::*;
 use bevy::render::batching::NoAutomaticBatching;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::mesh::allocator::MeshAllocatorSettings;
-use bevy::render::render_phase::ViewBinnedRenderPhases;
+use bevy::render::render_phase::{
+    PhaseItem, PhaseItemExtraIndex, ViewBinnedRenderPhases, ViewSortedRenderPhases,
+};
 use bevy::render::slab_allocator::SlabAllocatorSettings;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
@@ -362,6 +437,34 @@ const SKY_SCALE: f32 = 30.0;
 /// z-fighting with it.
 const SKY_LOCAL_Z: f32 = -0.01;
 
+/// `--ghost-sorted`'s translucent veil: three instances of **one** mesh asset
+/// with **one** `AlphaMode::Blend` material, so they form a single batch in the
+/// retained `Transparent3d` phase and the first of them is its representative.
+///
+/// A pane is 3.5 x 3.4 world units. At ~5.9 units from a default 45° camera the
+/// viewport is ~4.89 units tall and ~6.52 wide, so the two live panes side by
+/// side span the full width and the middle ~70 % of the height: each covers half
+/// of the central box the verdict measures — losing *either* one drops it below
+/// the 90 % threshold — while the four corner boxes the verdict also reads
+/// (8 % x 8 %, i.e. everything above |y| = 2.05) stay bare sky.
+const VEIL_HALF_WIDTH: f32 = 1.75;
+const VEIL_HALF_HEIGHT: f32 = 1.7;
+/// Vertex alpha of the veil. Blended over the sky's middle band this still
+/// leaves an unambiguously green-dominant pixel; see `verdict`.
+const VEIL_ALPHA: f32 = 0.75;
+/// Where the three panes sit. Back-to-front sorting is an *ascending* sort on
+/// view-space Z (`core_3d/mod.rs:426-434`), and view-space Z grows towards the
+/// camera, so the most negative world Z sorts **first** — that is the ghost, and
+/// being first is what makes it the batch representative whose `batch_range`
+/// covers all three instances.
+///
+/// The ghost is parked at `VICTIM_X` with `NoFrustumCulling`: in the phase,
+/// never on screen. The two live panes overlap by 0.2 units at the vertical
+/// centre line so the seam cannot leak a column of background pixels.
+const VEIL_GHOST_Z: f32 = -1.0;
+const VEIL_LEFT_PANE: (f32, f32) = (-1.65, -0.9);
+const VEIL_RIGHT_PANE: (f32, f32) = (1.65, -0.85);
+
 /// Screenshot captures still waiting for their observer to fire.
 static PENDING: AtomicUsize = AtomicUsize::new(0);
 /// Lowest captured frame whose verdict was CORRUPTED (`u32::MAX` if none).
@@ -376,6 +479,9 @@ static MAIN_FRAME: AtomicU32 = AtomicU32::new(0);
 static TARGET_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
 static DECOY_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
 static SKY_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
+/// `--ghost-sorted`'s two live veil panes, so the probe lines name them.
+static PANE_L_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
+static PANE_R_BITS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Probe tallies.
 static STALE_HITS: AtomicU32 = AtomicU32::new(0);
@@ -383,6 +489,18 @@ static STALE_FRAMES: AtomicU32 = AtomicU32::new(0);
 static PROBE_MISSING: AtomicU32 = AtomicU32::new(0);
 static PROBE_SEEN: AtomicU32 = AtomicU32::new(0);
 static PROBE_LINES: AtomicU32 = AtomicU32::new(0);
+/// `probe_sorted` tallies (bug F). `sorted_ghosts` counts item-frames whose
+/// `main_entity` has no `RenderMeshInstance`; `sorted_swallowed` counts live
+/// items whose instance the `render_range` walk never draws; `sorted_misdrawn`
+/// counts live items that are landed on with a `batch_range` that does not start
+/// at their own instance slot.
+static SORTED_GHOSTS: AtomicU32 = AtomicU32::new(0);
+static SORTED_GHOST_FRAMES: AtomicU32 = AtomicU32::new(0);
+static SORTED_SWALLOWED: AtomicU32 = AtomicU32::new(0);
+static SORTED_SWALLOWED_FRAMES: AtomicU32 = AtomicU32::new(0);
+static SORTED_MISDRAWN: AtomicU32 = AtomicU32::new(0);
+static SORTED_ITEMS_SEEN: AtomicU32 = AtomicU32::new(0);
+static MAX_SORTED_ITEMS: AtomicU32 = AtomicU32::new(0);
 /// Peak container census, so the summary can say which path the run took.
 static MAX_MULTIDRAW_SETS: AtomicU32 = AtomicU32::new(0);
 static MAX_BATCHABLE_ENTITIES: AtomicU32 = AtomicU32::new(0);
@@ -429,6 +547,10 @@ enum Mode {
     /// Bug C: despawn an entity while the view is gone, so it is never dequeued
     /// from its bin and the entry outlives it.
     GhostBin,
+    /// Bug F: the same despawn, but the victim is a batched `AlphaMode::Blend`
+    /// mesh, so the ghost lands in the retained *sorted* `Transparent3d` phase
+    /// and its stale `batch_range` swallows the live items behind it.
+    GhostSorted,
     /// Bug B, exploratory: shake the material bind group allocator instead.
     Rebind,
 }
@@ -468,6 +590,10 @@ struct Run {
     /// `--ghost-bin --inactive`: reach the other removal branch, via
     /// `Camera::is_active`. Expected clean, and the reason is worth seeing.
     inactive: bool,
+    /// `--ghost-sorted --single`: `NoAutomaticBatching` on the entity about to
+    /// die, so the range it leaves behind is `0..1` and its stride swallows
+    /// nothing. The control that isolates `batch_range.len()` as the weapon.
+    single: bool,
 }
 
 /// The entity under test. Its components are never written after spawn — except
@@ -503,6 +629,16 @@ struct SharedMaterial(Handle<StandardMaterial>);
 #[derive(Resource)]
 struct DecoyMesh(#[allow(dead_code)] Handle<Mesh>);
 
+/// Keeps `--ghost-sorted`'s veil mesh and its `AlphaMode::Blend` material alive
+/// for the whole run: all three panes, ghost included, must share both.
+#[derive(Resource)]
+struct VeilAssets {
+    #[allow(dead_code)]
+    mesh: Handle<Mesh>,
+    #[allow(dead_code)]
+    material: Handle<StandardMaterial>,
+}
+
 #[derive(Resource, Default)]
 struct ChurnEntities(Vec<Entity>);
 
@@ -531,6 +667,8 @@ fn main() {
         (Mode::FrozenView, "frozen-view")
     } else if flag("--ghost-bin") {
         (Mode::GhostBin, "ghost-bin")
+    } else if flag("--ghost-sorted") {
+        (Mode::GhostSorted, "ghost-sorted")
     } else if flag("--rebind") {
         (Mode::Rebind, "rebind")
     } else {
@@ -543,6 +681,7 @@ fn main() {
     let freeze = !flag("--no-freeze");
     let late_victim = flag("--late-victim");
     let inactive = flag("--inactive");
+    let single = flag("--single");
 
     // Defaults per mode, overridable both ways.
     let default_mutation = match mode {
@@ -551,7 +690,7 @@ fn main() {
         // *retained* bin entry: any per-frame asset mutation puts the entity
         // back in `DirtySpecializations`, which re-`add`s it to the bin with a
         // fresh index and closes the window.
-        Mode::BinStale | Mode::FrozenView | Mode::GhostBin => Mutation::None,
+        Mode::BinStale | Mode::FrozenView | Mode::GhostBin | Mode::GhostSorted => Mutation::None,
         Mode::Rebind => Mutation::Modified,
         _ => Mutation::RemoveInsert,
     };
@@ -573,14 +712,17 @@ fn main() {
     if mutmat {
         tag.push_str("-mutmat");
     }
-    if matches!(mode, Mode::FrozenView | Mode::GhostBin) && !freeze {
+    if matches!(mode, Mode::FrozenView | Mode::GhostBin | Mode::GhostSorted) && !freeze {
         tag.push_str("-nofreeze");
     }
-    if mode == Mode::GhostBin && late_victim {
+    if matches!(mode, Mode::GhostBin | Mode::GhostSorted) && late_victim {
         tag.push_str("-latevictim");
     }
     if mode == Mode::GhostBin && inactive {
         tag.push_str("-inactive");
+    }
+    if mode == Mode::GhostSorted && single {
+        tag.push_str("-single");
     }
     if mutation != default_mutation {
         tag.push_str(match mutation {
@@ -590,13 +732,14 @@ fn main() {
         });
     }
 
-    let scene_mode = matches!(mode, Mode::FrozenView | Mode::GhostBin);
+    let scene_mode = matches!(mode, Mode::FrozenView | Mode::GhostBin | Mode::GhostSorted);
+    let churning = !matches!(mode, Mode::FrozenView | Mode::GhostSorted);
     let _ = std::fs::create_dir_all(format!("screenshots/{tag}"));
     println!(
         "run: {tag} (churn={}, mutation={}, unbatchable={unbatchable}, \
          no_indirect={no_indirect}, mutmat={mutmat}, freeze={freeze}, \
-         late_victim={late_victim}, inactive={inactive})",
-        if scene_mode { 0 } else { CHURN_COUNT },
+         late_victim={late_victim}, inactive={inactive}, single={single})",
+        if churning { CHURN_COUNT } else { 0 },
         match mutation {
             Mutation::None => "none",
             Mutation::Modified => "modified",
@@ -614,6 +757,11 @@ fn main() {
         Mode::GhostBin => {
             VERBOSE_FROM.store(SKY_DESPAWN_FRAME - 2, Ordering::SeqCst);
             VERBOSE_TO.store(SKY_RESPAWN_FRAME + 2, Ordering::SeqCst);
+            WINDOW_OPEN_AT.store(WINDOW_OPEN_FRAME, Ordering::SeqCst);
+        }
+        Mode::GhostSorted => {
+            VERBOSE_FROM.store(WINDOW_OPEN_FRAME - 3, Ordering::SeqCst);
+            VERBOSE_TO.store(WINDOW_CLOSE_FRAME + 4, Ordering::SeqCst);
             WINDOW_OPEN_AT.store(WINDOW_OPEN_FRAME, Ordering::SeqCst);
         }
         _ => {}
@@ -639,6 +787,7 @@ fn main() {
             freeze,
             late_victim,
             inactive,
+            single,
         })
         .init_resource::<FrameNo>()
         .init_resource::<ChurnEntities>()
@@ -696,6 +845,13 @@ fn main() {
         (probe_view, probe_bins)
             .chain()
             .in_set(RenderSystems::PhaseSort),
+    );
+    // The sorted probe has to read the `batch_range`s that `render_range` will
+    // consume, so it runs after `batch_and_prepare_sorted_render_phase`
+    // (`RenderSystems::PrepareResourcesBatchPhases`) rather than at `PhaseSort`.
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        probe_sorted.in_set(RenderSystems::PrepareBindGroups),
     );
 
     app.run();
@@ -833,6 +989,25 @@ fn sky_quad() -> Mesh {
     )
 }
 
+/// A veil pane: a wide green quad whose vertex alpha is `VEIL_ALPHA`, in the
+/// same 48-byte layout as the sky so both share a slab.
+///
+/// All three panes of `--ghost-sorted` are instances of this **one** asset with
+/// **one** material: `get_index_and_compare_data` compares the material's bind
+/// group and the mesh's slabs (`bevy_pbr-0.19.1/src/render/mesh.rs:2794-2801`),
+/// so identical mesh + identical material is what guarantees they end up in a
+/// single batch rather than three, on both the multidraw and the
+/// `--no-indirect` path.
+fn veil_quad() -> Mesh {
+    let (x, y) = (VEIL_HALF_WIDTH, VEIL_HALF_HEIGHT);
+    fat_mesh(
+        vec![[-x, -y, 0.0], [x, -y, 0.0], [x, y, 0.0], [-x, y, 0.0]],
+        vec![[0.0, 1.0, 0.0, VEIL_ALPHA]; 4],
+        vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+        vec![0, 1, 2, 0, 2, 3],
+    )
+}
+
 /// The sky's transform: far behind everything, and scaled up.
 fn sky_transform() -> Transform {
     Transform::from_xyz(0.0, 0.0, SKY_Z).with_scale(Vec3::splat(SKY_SCALE))
@@ -883,7 +1058,7 @@ fn setup(
     // The sky's mesh exists from the start even in `--frozen-view`, where the
     // entity is only spawned mid-window: keeping the slab allocation out of the
     // window means the only thing that moves in it is the uniform slot.
-    if matches!(run.mode, Mode::FrozenView | Mode::GhostBin) {
+    if matches!(run.mode, Mode::FrozenView | Mode::GhostBin | Mode::GhostSorted) {
         let sky_mesh = meshes.add(sky_quad());
         commands.insert_resource(SkyMesh(sky_mesh.clone()));
         // `--ghost-bin` needs the sky on screen from frame 1, so that the first
@@ -892,7 +1067,7 @@ fn setup(
         if run.mode == Mode::GhostBin {
             commands.spawn((
                 Sky,
-                Mesh3d(sky_mesh),
+                Mesh3d(sky_mesh.clone()),
                 MeshMaterial3d(material.clone()),
                 sky_transform(),
                 NoFrustumCulling,
@@ -907,19 +1082,75 @@ fn setup(
                 ));
             }
         }
+        // `--ghost-sorted` keeps the sky opaque (it stays in `Opaque3d` and is
+        // never touched again — the corner reference) and puts everything else
+        // in the transparent phase.
+        if run.mode == Mode::GhostSorted {
+            commands.spawn((
+                Sky,
+                Mesh3d(sky_mesh),
+                MeshMaterial3d(material.clone()),
+                sky_transform(),
+                NoFrustumCulling,
+            ));
+        }
     }
 
-    // `--ghost-bin`'s victim sits off to the side; everywhere else the entity
-    // under test is the thing you are meant to be looking at.
-    let target_transform = if run.mode == Mode::GhostBin {
-        Transform::from_xyz(VICTIM_X, 0.0, 0.0)
+    // `--ghost-sorted`'s veil: one mesh, one blended material, three instances.
+    // The two live panes are spawned here; the third is the target below.
+    let veil = if run.mode == Mode::GhostSorted {
+        let veil_mesh = meshes.add(veil_quad());
+        let veil_material = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            cull_mode: None,
+            // The single line that moves this scene from `Opaque3d` (binned)
+            // into `Transparent3d` (sorted, retained):
+            // `bevy_pbr-0.19.1/src/material.rs:1686-1689`.
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        commands.insert_resource(VeilAssets {
+            mesh: veil_mesh.clone(),
+            material: veil_material.clone(),
+        });
+        for (slot, (x, z)) in [VEIL_LEFT_PANE, VEIL_RIGHT_PANE].into_iter().enumerate() {
+            let pane = commands
+                .spawn((
+                    Mesh3d(veil_mesh.clone()),
+                    MeshMaterial3d(veil_material.clone()),
+                    Transform::from_xyz(x, 0.0, z),
+                ))
+                .id();
+            if slot == 0 {
+                PANE_L_BITS.store(pane.to_bits(), Ordering::SeqCst);
+            } else {
+                PANE_R_BITS.store(pane.to_bits(), Ordering::SeqCst);
+            }
+        }
+        Some((veil_mesh, veil_material))
     } else {
-        Transform::IDENTITY
+        None
+    };
+
+    // `--ghost-bin`'s and `--ghost-sorted`'s victims sit off to the side;
+    // everywhere else the entity under test is the thing you are meant to be
+    // looking at.
+    let target_transform = match run.mode {
+        Mode::GhostBin => Transform::from_xyz(VICTIM_X, 0.0, 0.0),
+        // The most negative Z of the three panes, so it sorts first and is the
+        // batch representative whose `batch_range` spans all three.
+        Mode::GhostSorted => Transform::from_xyz(VICTIM_X, 0.0, VEIL_GHOST_Z),
+        _ => Transform::IDENTITY,
+    };
+    let (target_mesh, target_material) = match veil {
+        Some((veil_mesh, veil_material)) => (veil_mesh, veil_material),
+        None => (mesh, material),
     };
     let mut target = commands.spawn((
         Target,
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
+        Mesh3d(target_mesh),
+        MeshMaterial3d(target_material),
         target_transform,
     ));
     // Bug A needs `NoFrustumCulling` to dodge `calculate_bounds`. Bug B needs
@@ -935,7 +1166,11 @@ fn setup(
     if !matches!(run.mode, Mode::Culled | Mode::BinStale | Mode::Rebind) {
         target.insert(NoFrustumCulling);
     }
-    if run.unbatchable {
+    // `--ghost-sorted --single`: the control that isolates the stride. With
+    // `NoAutomaticBatching` the entity is unbatchable (`should_batch()` false →
+    // `get_index_and_compare_data` returns no compare data, `mesh.rs:2894`),
+    // so it flushes as a batch of one and the range it leaves behind is `0..1`.
+    if run.unbatchable || (run.mode == Mode::GhostSorted && run.single) {
         target.insert(NoAutomaticBatching);
     }
     TARGET_BITS.store(target.id().to_bits(), Ordering::SeqCst);
@@ -1013,7 +1248,11 @@ fn churn_meshes(
     // `--frozen-view` keeps the scene down to two mesh entities: the uniform
     // free list is LIFO, and a deterministic hand-off of the target's slot to
     // the sky is only deterministic if nothing else is freeing slots.
-    if run.mode == Mode::FrozenView {
+    //
+    // `--ghost-sorted` skips it for a different reason: its evidence is the
+    // *contents and order* of one retained sorted phase, and 64 spawns and
+    // despawns per frame would make the item list a moving target.
+    if matches!(run.mode, Mode::FrozenView | Mode::GhostSorted) {
         return;
     }
 
@@ -1275,7 +1514,7 @@ fn blank_view(
     frame: Res<FrameNo>,
     mut cameras: Query<(&mut Camera, &mut RenderTarget, &mut Projection)>,
 ) {
-    if run.mode != Mode::GhostBin || !run.freeze {
+    if !matches!(run.mode, Mode::GhostBin | Mode::GhostSorted) || !run.freeze {
         return;
     }
     let open = frame.0 == WINDOW_OPEN_FRAME;
@@ -1317,7 +1556,7 @@ fn despawn_victim(
     frame: Res<FrameNo>,
     victims: Query<Entity, With<Target>>,
 ) {
-    if run.mode != Mode::GhostBin {
+    if !matches!(run.mode, Mode::GhostBin | Mode::GhostSorted) {
         return;
     }
     let due = if run.late_victim {
@@ -1471,6 +1710,194 @@ fn probe_bins(
     }
 }
 
+/// Bug F's probe: reads the retained `Transparent3d` phase and replays what
+/// `SortedRenderPhase::render_range` is about to do with it.
+///
+/// Runs at `RenderSystems::PrepareBindGroups`, i.e. after
+/// `batch_and_prepare_sorted_render_phase`
+/// (`RenderSystems::PrepareResourcesBatchPhases`), so the `batch_range`s it
+/// reads are the ones the render pass will consume. `SortedRenderPhase::items`
+/// is `pub` (`bevy_render-0.19.1/src/render_phase/mod.rs:1788`), so there is no
+/// multidraw blind spot here — unlike `probe_bins`.
+///
+/// Three facts are reconstructed per view:
+///
+/// * **ghosts** — items whose `main_entity` has no `RenderMeshInstances` entry.
+///   `DrawMesh` will return `Skip` for them (`mesh.rs:4450-4452`), so they paint
+///   nothing; what matters is the `batch_range` they still carry.
+/// * **instance slots** — the batcher hands `data_buffer` indices out in item
+///   order and only to items it did *not* skip, so a live item's instance slot
+///   is simply the number of live items before it.
+/// * **the walk** — `render_range` lands on an item, draws it, and advances by
+///   `batch_range.len()` (`render_phase/mod.rs:1886-1896`). Instances are marked
+///   drawn only when the item landed on is alive. Any live item whose slot is
+///   never marked is `SORTED-SWALLOWED`; any live item landed on whose range
+///   does not start at its own slot is `SORTED-MISDRAW`.
+fn probe_sorted(
+    phases: Res<ViewSortedRenderPhases<Transparent3d>>,
+    instances: Res<RenderMeshInstances>,
+    mut last_census: Local<u32>,
+) {
+    let frame = MAIN_FRAME.load(Ordering::Relaxed);
+    let mut items_here = 0u32;
+    let mut ghosts_here = 0u32;
+    let mut swallowed_here = 0u32;
+    let mut misdrawn_here = 0u32;
+
+    for phase in phases.values() {
+        let items: Vec<&Transparent3d> = phase.items.values().collect();
+        if items.is_empty() {
+            continue;
+        }
+        items_here += items.len() as u32;
+
+        // Live / dead, and the instance slot each live item was given.
+        let mut slot_of = vec![None; items.len()];
+        let mut live_count = 0usize;
+        for (i, item) in items.iter().enumerate() {
+            if instances
+                .render_mesh_queue_data(item.main_entity())
+                .is_some()
+            {
+                slot_of[i] = Some(live_count);
+                live_count += 1;
+            }
+        }
+
+        // Replay the walk.
+        let mut drawn = vec![false; live_count];
+        let mut landed = vec![false; items.len()];
+        let mut index = 0usize;
+        while index < items.len() {
+            let range = items[index].batch_range.clone();
+            if range.is_empty() {
+                index += 1;
+                continue;
+            }
+            landed[index] = true;
+            // A ghost's draw returns `Skip`, so it marks nothing — that is the
+            // whole difference between a stride that is merely long and a
+            // stride that loses geometry.
+            if slot_of[index].is_some() {
+                for slot in range.start..range.end {
+                    if let Some(cell) = drawn.get_mut(slot as usize) {
+                        *cell = true;
+                    }
+                }
+            }
+            index += range.len();
+        }
+
+        for (i, item) in items.iter().enumerate() {
+            match slot_of[i] {
+                None => {
+                    ghosts_here += 1;
+                    let hits = SORTED_GHOSTS.fetch_add(1, Ordering::SeqCst) + 1;
+                    if should_log(hits, frame) {
+                        eprintln!(
+                            "SORTED-GHOST frame={frame} index={i} entity={} \
+                             batch_range={}..{} extra_index={} live=<absent> \
+                             stride_over={} items",
+                            describe(item.main_entity()),
+                            item.batch_range.start,
+                            item.batch_range.end,
+                            show_extra_index(&item.extra_index),
+                            item.batch_range.len(),
+                        );
+                    }
+                }
+                Some(slot) => {
+                    if !drawn[slot] {
+                        swallowed_here += 1;
+                        let hits = SORTED_SWALLOWED.fetch_add(1, Ordering::SeqCst) + 1;
+                        if should_log(hits, frame) {
+                            eprintln!(
+                                "SORTED-SWALLOWED frame={frame} index={i} entity={} \
+                                 instance_slot={slot} never_drawn=true",
+                                describe(item.main_entity()),
+                            );
+                        }
+                    } else if landed[i] && item.batch_range.start as usize != slot {
+                        misdrawn_here += 1;
+                        let hits = SORTED_MISDRAWN.fetch_add(1, Ordering::SeqCst) + 1;
+                        if should_log(hits, frame) {
+                            eprintln!(
+                                "SORTED-MISDRAW frame={frame} index={i} entity={} \
+                                 own_slot={slot} draws_instances={}..{} extra_index={}",
+                                describe(item.main_entity()),
+                                item.batch_range.start,
+                                item.batch_range.end,
+                                show_extra_index(&item.extra_index),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        if verbose(frame) {
+            let listing: Vec<String> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    format!(
+                        "[{i}] {} d={:.3} range={}..{} {}",
+                        describe(item.main_entity()),
+                        item.distance,
+                        item.batch_range.start,
+                        item.batch_range.end,
+                        if slot_of[i].is_some() { "live" } else { "GHOST" },
+                    )
+                })
+                .collect();
+            eprintln!(
+                "SORTED frame={frame} items={} live={live_count} :: {}",
+                items.len(),
+                listing.join(" | ")
+            );
+            PROBE_LINES.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    if ghosts_here > 0 {
+        SORTED_GHOST_FRAMES.fetch_add(1, Ordering::SeqCst);
+    }
+    if swallowed_here > 0 {
+        SORTED_SWALLOWED_FRAMES.fetch_add(1, Ordering::SeqCst);
+    }
+    SORTED_ITEMS_SEEN.fetch_add(items_here, Ordering::SeqCst);
+    max_store(&MAX_SORTED_ITEMS, items_here);
+
+    if frame >= *last_census + 120 {
+        *last_census = frame;
+        eprintln!(
+            "SORTED-PROBE frame={frame} views={} items={items_here} ghosts={ghosts_here} \
+             swallowed={swallowed_here} misdrawn={misdrawn_here}",
+            phases.len()
+        );
+    }
+}
+
+/// Renders a `PhaseItemExtraIndex` compactly, since the indirect-parameters
+/// variant is the one that matters and its `Debug` is three lines long.
+fn show_extra_index(extra: &PhaseItemExtraIndex) -> String {
+    match extra {
+        PhaseItemExtraIndex::None => "none".to_string(),
+        PhaseItemExtraIndex::DynamicOffset(offset) => format!("dynamic({offset})"),
+        PhaseItemExtraIndex::IndirectParametersIndex {
+            range,
+            batch_set_index,
+        } => format!(
+            "indirect({}..{}, batch_set={})",
+            range.start,
+            range.end,
+            batch_set_index
+                .map(|index| u32::from(index).to_string())
+                .unwrap_or_else(|| "none".to_string()),
+        ),
+    }
+}
+
 /// Follows the live `MeshInputUniform` slot of the target and of the sky.
 ///
 /// This is what the multidraw path leaves readable. Its cached bin indices live
@@ -1573,6 +2000,10 @@ fn describe(entity: MainEntity) -> String {
         format!("{}=decoy", entity.id())
     } else if bits == SKY_BITS.load(Ordering::Relaxed) {
         format!("{}=sky", entity.id())
+    } else if bits == PANE_L_BITS.load(Ordering::Relaxed) {
+        format!("{}=pane_left", entity.id())
+    } else if bits == PANE_R_BITS.load(Ordering::Relaxed) {
+        format!("{}=pane_right", entity.id())
     } else {
         format!("{}", entity.id())
     }
@@ -1620,7 +2051,7 @@ fn capture(mut commands: Commands, frame: Res<FrameNo>, run: Res<Run>) {
 /// two shapes there and only one of them empties the middle (see the module
 /// docs on the mesh election).
 fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
-    let scene_mode = matches!(mode, Mode::FrozenView | Mode::GhostBin);
+    let scene_mode = matches!(mode, Mode::FrozenView | Mode::GhostBin | Mode::GhostSorted);
     move |captured: On<ScreenshotCaptured>| {
         let img = &captured.image;
         let (w, h) = (
@@ -1639,6 +2070,7 @@ fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
 
         let mut center_total = 0u32;
         let mut center_green = 0u32;
+        let mut center_veil = 0u32;
         let mut center_sky = 0u32;
         let mut corner_total = 0u32;
         let mut corner_sky = 0u32;
@@ -1650,10 +2082,21 @@ fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
                 };
                 let c = c.to_srgba();
                 let is_green = c.green > 0.45 && c.red < 0.30 && c.blue < 0.30;
+                // `--ghost-sorted` reads its verdict off *translucent* green
+                // over the sky's gradient, which keeps some red and blue: a
+                // green-dominance test rather than an absolute one. The sky
+                // alone (green ~0.25 against blue ~0.74) never passes it.
+                let is_veil =
+                    c.green > 0.45 && c.green > c.red + 0.25 && c.green > c.blue + 0.25;
                 let is_magenta = c.red > 0.45 && c.blue > 0.45 && c.green < 0.35;
                 // The scene modes clear to black, so anything lit that isn't
                 // green is the sky's gradient.
-                let is_sky = !is_green && c.red + c.green + c.blue > 0.35;
+                let opaque_green = if mode == Mode::GhostSorted {
+                    is_veil
+                } else {
+                    is_green
+                };
+                let is_sky = !opaque_green && c.red + c.green + c.blue > 0.35;
                 if is_magenta {
                     magenta += 1;
                 }
@@ -1661,6 +2104,9 @@ fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
                     center_total += 1;
                     if is_green {
                         center_green += 1;
+                    }
+                    if is_veil {
+                        center_veil += 1;
                     }
                     if is_sky {
                         center_sky += 1;
@@ -1676,11 +2122,19 @@ fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
         }
 
         let pct = 100.0 * center_green as f32 / center_total.max(1) as f32;
+        let veil_pct = 100.0 * center_veil as f32 / center_total.max(1) as f32;
         let sky_pct = 100.0 * center_sky as f32 / center_total.max(1) as f32;
         let corner_pct = 100.0 * corner_sky as f32 / corner_total.max(1) as f32;
-        let ok = pct >= 90.0
-            && (scene_mode || magenta == 0)
-            && (mode != Mode::GhostBin || corner_pct >= 90.0);
+        let ok = if mode == Mode::GhostSorted {
+            // Each live pane covers half of the central box, so losing either
+            // one takes the share below the threshold; the corners prove the
+            // opaque half of the scene is untouched.
+            veil_pct >= 90.0 && corner_pct >= 90.0
+        } else {
+            pct >= 90.0
+                && (scene_mode || magenta == 0)
+                && (mode != Mode::GhostBin || corner_pct >= 90.0)
+        };
         if ok {
             GOOD_COUNT.fetch_add(1, Ordering::SeqCst);
         } else {
@@ -1689,7 +2143,13 @@ fn verdict(frame: u32, mode: Mode) -> impl FnMut(On<ScreenshotCaptured>) {
                 (frame < cur).then_some(frame)
             });
         }
-        if scene_mode {
+        if mode == Mode::GhostSorted {
+            println!(
+                "frame {frame}: center_veil={veil_pct:.1}% center_sky={sky_pct:.1}% \
+                 corner_sky={corner_pct:.1}% -> {}",
+                if ok { "OK" } else { "CORRUPTED" }
+            );
+        } else if scene_mode {
             println!(
                 "frame {frame}: center_green={pct:.1}% center_sky={sky_pct:.1}% \
                  corner_sky={corner_pct:.1}% -> {}",
@@ -1739,6 +2199,18 @@ fn maybe_exit(frame: Res<FrameNo>, mut exit: MessageWriter<AppExit>, mut done: L
         MAX_BATCHABLE_ENTITIES.load(Ordering::SeqCst),
         MAX_UNBATCHABLE_BINS.load(Ordering::SeqCst),
         PROBE_LINES.load(Ordering::SeqCst),
+    );
+    println!(
+        "SORTED-SUMMARY: sorted_ghosts={} sorted_ghost_frames={} sorted_swallowed={} \
+         sorted_swallowed_frames={} sorted_misdrawn={} sorted_items_checked={} \
+         max_sorted_items={}",
+        SORTED_GHOSTS.load(Ordering::SeqCst),
+        SORTED_GHOST_FRAMES.load(Ordering::SeqCst),
+        SORTED_SWALLOWED.load(Ordering::SeqCst),
+        SORTED_SWALLOWED_FRAMES.load(Ordering::SeqCst),
+        SORTED_MISDRAWN.load(Ordering::SeqCst),
+        SORTED_ITEMS_SEEN.load(Ordering::SeqCst),
+        MAX_SORTED_ITEMS.load(Ordering::SeqCst),
     );
     println!(
         "VIEW-SUMMARY: frozen_frames={} mute_diff_frames={} slot_stolen_frames={} \

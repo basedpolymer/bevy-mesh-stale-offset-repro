@@ -9,6 +9,9 @@ while chasing Bug A. Its content is now split across the dossier:
   [`reports/bug-d-unaligned-slab-buffer.md`](reports/bug-d-unaligned-slab-buffer.md)
 - Bug E (`Camera` re-insert crash):
   [`reports/bug-e-camera-reinsert-crash.md`](reports/bug-e-camera-reinsert-crash.md)
+- Bug F (the bug-C ghost in a retained *sorted* phase, where its stale
+  `batch_range` swallows the live items behind it):
+  [`reports/bug-f-sorted-phase-ghost.md`](reports/bug-f-sorted-phase-ghost.md)
 - Findings without a standalone repro (sparse-upload scatter loss,
   re-extraction leak, `mesh_index` race, `CheckChangeTicks`):
   [`reports/further-findings.md`](reports/further-findings.md)

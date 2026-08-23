@@ -1,0 +1,108 @@
+   Compiling bevy-mesh-stale-offset-repro v0.1.0 (C:\Users\demor\Desktop\bevy-mesh-stale-offset-repro)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.07s
+     Running `target\debug\bevy-mesh-stale-offset-repro.exe --ghost-sorted`
+run: ghost-sorted (churn=0, mutation=none, unbatchable=false, no_indirect=false, mutmat=false, freeze=true, late_victim=false, inactive=false, single=false)
+[2m2026-08-23T20:26:10.626651Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "Windows 11 Pro", kernel: "26200", cpu: "AMD Ryzen 5 2600 Six-Core Processor", core_count: "6", memory: "31.9 GiB" }
+[2m2026-08-23T20:26:11.405211Z[0m [32m INFO[0m [2mbevy_render::renderer[0m[2m:[0m AdapterInfo { name: "NVIDIA GeForce RTX 2060", vendor: 4318, device: 7944, device_type: DiscreteGpu, device_pci_bus_id: "0000:08:00.0", driver: "NVIDIA", driver_info: "610.88", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: false }
+[2m2026-08-23T20:26:11.716111Z[0m [32m INFO[0m [2mbevy_pbr::cluster[0m[2m:[0m GPU clustering is supported on this device.
+[2m2026-08-23T20:26:11.716215Z[0m [32m INFO[0m [2mbevy_render::batching::gpu_preprocessing[0m[2m:[0m GPU preprocessing is fully supported on this device.
+[2m2026-08-23T20:26:11.717084Z[0m [32m INFO[0m [2mbevy_winit::system[0m[2m:[0m Creating new window mesh stale offset repro [ghost-sorted] (69v0)
+[2m2026-08-23T20:26:15.254103Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0060.png
+frame 60: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=120 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+PROBE frame=120 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED frame=120 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=120 views=1 items=3 ghosts=0 swallowed=0 misdrawn=0
+[2m2026-08-23T20:26:15.723202Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0120.png
+frame 120: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=157 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=157 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=158 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=158 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=159 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=159 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+frame 160: view removed (zero-sized target branch)
+VIEW frame=160 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=160 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+frame 161: despawned victim 376v0
+SORTED frame=161 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-GHOST frame=162 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=162 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=162 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=162 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+frame 163: view restored (zero-sized target branch)
+SORTED-GHOST frame=163 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=163 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=163 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=163 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=164 extracted_view_rewritten=true listed=3 added=3 removed=0 target_listed=false
+SORTED-GHOST frame=164 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=164 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=164 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=164 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=165 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED-GHOST frame=165 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=165 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=165 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=165 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=166 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED-GHOST frame=166 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=166 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=166 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=166 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=167 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED-GHOST frame=167 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED frame=167 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-GHOST frame=168 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-GHOST frame=169 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-GHOST frame=170 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-GHOST frame=171 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+[2m2026-08-23T20:26:16.161518Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0180.png
+frame 180: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+VIEW frame=240 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=240 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED-GHOST frame=240 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=240 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=240 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=240 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=240 views=1 items=3 ghosts=1 swallowed=2 misdrawn=0
+frame 240: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+[2m2026-08-23T20:26:16.667764Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0240.png
+[2m2026-08-23T20:26:17.069354Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0300.png
+frame 300: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+VIEW frame=360 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=360 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED-GHOST frame=360 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=360 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=360 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=360 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=360 views=1 items=3 ghosts=1 swallowed=2 misdrawn=0
+VIEW frame=360 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+[2m2026-08-23T20:26:17.557574Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0360.png
+frame 360: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+[2m2026-08-23T20:26:18.013907Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0420.png
+frame 420: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+VIEW frame=480 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=480 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED-GHOST frame=480 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=480 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=480 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=480 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=480 views=1 items=3 ghosts=1 swallowed=2 misdrawn=0
+frame 480: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+[2m2026-08-23T20:26:18.515123Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0480.png
+[2m2026-08-23T20:26:18.932957Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0540.png
+frame 540: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+VIEW frame=600 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=600 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED-GHOST frame=600 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items
+SORTED-SWALLOWED frame=600 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true
+SORTED-SWALLOWED frame=600 index=2 entity=375v0=pane_right instance_slot=1 never_drawn=true
+SORTED frame=600 items=3 live=2 :: [0] 376v0=target d=-6.000 range=0..3 GHOST | [1] 374v0=pane_left d=-5.900 range=0..2 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=600 views=1 items=3 ghosts=1 swallowed=2 misdrawn=0
+[2m2026-08-23T20:26:19.393959Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted/frame_0600.png
+frame 600: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED
+SUMMARY: ok=2 corrupted=8 first_corrupted_capture=180
+PROBE-SUMMARY: bin_stale_hits=0 bin_stale_frames=0 bin_orphans=0 bin_entries_checked=0 max_multidraw_batch_sets=1 max_batchable_entities=0 max_unbatchable_bins=0 lines_printed=62
+SORTED-SUMMARY: sorted_ghosts=458 sorted_ghost_frames=458 sorted_swallowed=916 sorted_swallowed_frames=458 sorted_misdrawn=0 sorted_items_checked=1854 max_sorted_items=3
+VIEW-SUMMARY: frozen_frames=0 mute_diff_frames=0 slot_stolen_frames=0 bin_queued_slot=0 target_slot=0 sky_slot=none

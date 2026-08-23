@@ -1,12 +1,13 @@
-# Five bevy 0.19.1 rendering defects, with deterministic reproductions
+# Six bevy 0.19.1 rendering defects, with deterministic reproductions
 
 This repository is a self-contained bug dossier. It grew out of chasing one
 permanent rendering corruption in our game (giant flat triangles drawn
 across the screen, surviving scene changes, healed only by restart) and
-ended up isolating five distinct defects in bevy's renderer, four of them
+ended up isolating six distinct defects in bevy's renderer, five of them
 with deterministic, self-verifying reproductions in this repo. Everything
 was re-verified against bevy `main` at
-`b9182578165b6a7d9a2bcf62c727d616c7ccc96a` (2026-08-18): **all five are
+`b9182578165b6a7d9a2bcf62c727d616c7ccc96a` (2026-08-18), and bug F against
+`edfb9ac73fd3d28bb501f26cf80325191db1fb19` (2026-08-23): **all six are
 still present** (pinned permalinks in each report), and none of them has an
 existing upstream issue
 ([duplicate search](reports/upstream-state-2026-08-18.md)).
@@ -18,10 +19,13 @@ existing upstream issue
 | **C** | A despawn during a view-less frame (**minimized window**) leaves a permanent ghost bin entry — it draws through a stranger's uniform, or blacks out its whole batch set | high | `cargo run -- --ghost-bin` | [bugs-b-c-retained-bin-entries](reports/bugs-b-c-retained-bin-entries.md) | directions in the report |
 | **D** | The `SlabAllocator` large-object path creates its dedicated buffer unaligned under `mapped_at_creation: true` — any odd-triangle-count U16 mesh on that path panics, stock settings included | high | `cargo run --bin unaligned` | [bug-d-unaligned-slab-buffer](reports/bug-d-unaligned-slab-buffer.md) | [one line](fixes/slab-large-object-alignment.md) |
 | **E** | Re-inserting the `Camera` component kills the process two frames later (frozen view → zero-sized cluster texture → wgpu validation) | high | `cargo run -- --frozen-view` | [bug-e-camera-reinsert-crash](reports/bug-e-camera-reinsert-crash.md) | directions in the report |
+| **F** | The same despawn in a retained **sorted** phase: the ghost keeps the `batch_range` of the batch it used to lead, and `render_range`'s stride swallows the live translucent items behind it | high | `cargo run -- --ghost-sorted` | [bug-f-sorted-phase-ghost](reports/bug-f-sorted-phase-ghost.md) | directions in the report |
 
-Bug C is the one that bit us in production; the real in-game capture is in
-[`evidence/production/`](evidence/production/) and the story is in the B/C
-report. A sixth page,
+Bugs C and F are the two that bit us in production, in the same game and the
+same way. The real in-game capture we have is bug C's, in
+[`evidence/production/`](evidence/production/), with the story in the B/C
+report; bug F showed up later as translucent overlays that were simply never
+drawn, and has no capture of its own. Another page,
 [further-findings](reports/further-findings.md), collects source-level
 analyses that have **no** standalone repro (lost sparse-upload scatters, a
 re-extraction leak, a `mesh_index` election race, missing
@@ -40,6 +44,11 @@ against the live one in `RenderMeshInstances` and prints `BIN-STALE` /
 `BIN-ORPHAN` lines plus a `PROBE-SUMMARY:`. The default GPU path here is
 multidraw, whose cached indices are not publicly readable — pass
 `--no-indirect` when you want the probe's verdict and not just the pixels.
+A second probe (`probe_sorted`) does the same job for the retained
+`Transparent3d` phase, replaying what `render_range` is about to do with its
+items; `SortedRenderPhase::items` is `pub`, so that one has no multidraw
+blind spot and prints `SORTED-GHOST` / `SORTED-SWALLOWED` lines plus a
+`SORTED-SUMMARY:` on every path.
 
 ```sh
 # Bug A + controls
@@ -62,6 +71,11 @@ cargo run -- --ghost-bin --no-freeze     # control: view present, the despawn de
 cargo run -- --ghost-bin --late-victim   # control: despawn one frame after the window -> clean
 cargo run -- --ghost-bin --inactive      # control: is_active=false drops the phase too -> clean
 
+# Bug F + controls
+cargo run -- --ghost-sorted              # BUG: the translucent veil is never drawn (captures 180+)
+cargo run -- --ghost-sorted --no-freeze  # control: view present, the despawn dequeues -> clean
+cargo run -- --ghost-sorted --single     # control: length-1 ghost, the stride is harmless -> clean
+
 # Bug E
 cargo run -- --frozen-view               # crashes ~2 frames after the Camera re-insert
                                          # (note: exits with code 0 via bevy's error handler)
@@ -79,7 +93,8 @@ The full mode-by-mode expectations live in the module docs of
 - [`reports/validation-2026-08-18.md`](reports/validation-2026-08-18.md) —
   a fresh, end-to-end validation run of all 15 modes at the current commit:
   verbatim verdict lines, probe summaries, timelines, and the deviations
-  worth knowing before re-running.
+  worth knowing before re-running. Its last section, dated 2026-08-23, adds
+  the three `--ghost-sorted` modes (bug F) in the same form.
 - [`reports/upstream-state-2026-08-18.md`](reports/upstream-state-2026-08-18.md)
   — duplicate search (none found, queries listed), the state of every
   defect on `main` with permalinks, related issues/PRs verified one by one,

@@ -1,0 +1,75 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.62s
+     Running `target\debug\bevy-mesh-stale-offset-repro.exe --ghost-sorted --no-freeze`
+run: ghost-sorted-nofreeze (churn=0, mutation=none, unbatchable=false, no_indirect=false, mutmat=false, freeze=false, late_victim=false, inactive=false, single=false)
+[2m2026-08-23T20:26:22.159526Z[0m [32m INFO[0m [2mbevy_diagnostic::system_information_diagnostics_plugin::internal[0m[2m:[0m SystemInfo { os: "Windows 11 Pro", kernel: "26200", cpu: "AMD Ryzen 5 2600 Six-Core Processor", core_count: "6", memory: "31.9 GiB" }
+[2m2026-08-23T20:26:22.744218Z[0m [32m INFO[0m [2mbevy_render::renderer[0m[2m:[0m AdapterInfo { name: "NVIDIA GeForce RTX 2060", vendor: 4318, device: 7944, device_type: DiscreteGpu, device_pci_bus_id: "0000:08:00.0", driver: "NVIDIA", driver_info: "610.88", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: false }
+[2m2026-08-23T20:26:23.092854Z[0m [32m INFO[0m [2mbevy_pbr::cluster[0m[2m:[0m GPU clustering is supported on this device.
+[2m2026-08-23T20:26:23.092935Z[0m [32m INFO[0m [2mbevy_render::batching::gpu_preprocessing[0m[2m:[0m GPU preprocessing is fully supported on this device.
+[2m2026-08-23T20:26:23.093686Z[0m [32m INFO[0m [2mbevy_winit::system[0m[2m:[0m Creating new window mesh stale offset repro [ghost-sorted-nofreeze] (69v0)
+[2m2026-08-23T20:26:24.002609Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0060.png
+frame 60: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=120 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+PROBE frame=120 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED frame=120 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=120 views=1 items=3 ghosts=0 swallowed=0 misdrawn=0
+[2m2026-08-23T20:26:24.470049Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0120.png
+frame 120: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=157 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=157 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=158 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=158 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=159 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=159 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=160 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=160 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+frame 161: despawned victim 376v0
+VIEW frame=161 extracted_view_rewritten=true listed=4 added=0 removed=0 target_listed=true
+SORTED frame=161 items=3 live=3 :: [0] 376v0=target d=-6.000 range=0..3 live | [1] 374v0=pane_left d=-5.900 range=0..1 live | [2] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=162 extracted_view_rewritten=true listed=3 added=0 removed=1 target_listed=false
+SORTED frame=162 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=163 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED frame=163 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=164 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED frame=164 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=165 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED frame=165 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=166 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED frame=166 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+VIEW frame=167 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+SORTED frame=167 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+[2m2026-08-23T20:26:24.988820Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0180.png
+frame 180: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=240 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=240 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED frame=240 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=240 views=1 items=2 ghosts=0 swallowed=0 misdrawn=0
+frame 240: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-23T20:26:25.624794Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0240.png
+[2m2026-08-23T20:26:26.028137Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0300.png
+frame 300: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=360 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=360 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED frame=360 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=360 views=1 items=2 ghosts=0 swallowed=0 misdrawn=0
+[2m2026-08-23T20:26:26.488553Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0360.png
+frame 360: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-23T20:26:26.945559Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0420.png
+frame 420: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=480 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=480 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED frame=480 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=480 views=1 items=2 ghosts=0 swallowed=0 misdrawn=0
+frame 480: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+[2m2026-08-23T20:26:27.454476Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0480.png
+[2m2026-08-23T20:26:27.863696Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0540.png
+frame 540: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+VIEW frame=600 extracted_view_rewritten=true listed=3 added=0 removed=0 target_listed=false
+PROBE frame=600 views=1 multidraw_batch_sets=1 batchable_bins=0 batchable_entities=0 unbatchable_bins=0 stale_now=0
+SORTED frame=600 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live | [1] 375v0=pane_right d=-5.850 range=0..1 live
+SORTED-PROBE frame=600 views=1 items=2 ghosts=0 swallowed=0 misdrawn=0
+[2m2026-08-23T20:26:28.314355Z[0m [32m INFO[0m [2mbevy_render::view::window::screenshot[0m[2m:[0m Screenshot saved to screenshots/ghost-sorted-nofreeze/frame_0600.png
+frame 600: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK
+SUMMARY: ok=10 corrupted=0 first_corrupted_capture=none
+PROBE-SUMMARY: bin_stale_hits=0 bin_stale_frames=0 bin_orphans=0 bin_entries_checked=0 max_multidraw_batch_sets=1 max_batchable_entities=0 max_unbatchable_bins=0 lines_printed=32
+SORTED-SUMMARY: sorted_ghosts=0 sorted_ghost_frames=0 sorted_swallowed=0 sorted_swallowed_frames=0 sorted_misdrawn=0 sorted_items_checked=1396 max_sorted_items=3
+VIEW-SUMMARY: frozen_frames=0 mute_diff_frames=0 slot_stolen_frames=0 bin_queued_slot=2 target_slot=2 sky_slot=none

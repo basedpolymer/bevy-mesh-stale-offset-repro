@@ -324,3 +324,63 @@ Screenshot directory names follow the flags: `bug`, `modified`, `culled`,
 `ghost-bin-noindirect`, `ghost-bin-nofreeze`, `ghost-bin-latevictim`,
 `ghost-bin-inactive`, `frozen-view`. The matching logs are
 `../evidence/logs/<same name>.log`.
+
+## Addendum — 2026-08-23: the three `--ghost-sorted` modes (bug F)
+
+Same machine, same setup as above, three further runs added when bug F was
+isolated. Full report:
+[`bug-f-sorted-phase-ghost.md`](bug-f-sorted-phase-ghost.md); raw logs
+`../evidence/logs/ghost-sorted{,-nofreeze,-single}.log`.
+
+| item | value |
+| --- | --- |
+| Commit | working tree of `cc8d0b3` plus the `--ghost-sorted` mode (committed as the bug-F change) |
+| Bevy | 0.19.1, unchanged |
+| Build profile | `dev` (`cargo run`) |
+| Backend | **Vulkan**, default multidraw path (`--no-indirect` not needed: `SortedRenderPhase::items` is `pub`) |
+| Runs | 3, sequential, 2026-08-23 22:25–22:26 local time |
+
+| # | mode | expected | observed | verdict evidence (verbatim) |
+| --- | --- | --- | --- | --- |
+| 16 | `--ghost-sorted` | **CORRUPTED** after the view-less window (bug F) | **matches** — clean at 60/120, corrupted 180→600 | `frame 161: despawned victim 376v0` · `SORTED-GHOST frame=162 index=0 entity=376v0=target batch_range=0..3 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=3 items` · `SORTED-SWALLOWED frame=162 index=1 entity=374v0=pane_left instance_slot=0 never_drawn=true` · `frame 180: center_veil=0.0% center_sky=100.0% corner_sky=100.0% -> CORRUPTED` · `SUMMARY: ok=2 corrupted=8 first_corrupted_capture=180` · `SORTED-SUMMARY: sorted_ghosts=458 sorted_ghost_frames=458 sorted_swallowed=916 sorted_swallowed_frames=458 sorted_misdrawn=0 sorted_items_checked=1854 max_sorted_items=3` |
+| 17 | `--ghost-sorted --no-freeze` | clean | **matches** | `VIEW frame=162 extracted_view_rewritten=true listed=3 added=0 removed=1 target_listed=false` · `SORTED frame=162 items=2 live=2 :: [0] 374v0=pane_left d=-5.900 range=0..2 live \| [1] 375v0=pane_right d=-5.850 range=0..1 live` · `SUMMARY: ok=10 corrupted=0 first_corrupted_capture=none` · `SORTED-SUMMARY: sorted_ghosts=0 sorted_ghost_frames=0 sorted_swallowed=0 sorted_swallowed_frames=0 sorted_misdrawn=0 sorted_items_checked=1396 max_sorted_items=3` |
+| 18 | `--ghost-sorted --single` | clean, **with the ghost still present** | **matches** | `SORTED-GHOST frame=240 index=0 entity=376v0=target batch_range=0..1 extra_index=indirect(0..1, batch_set=none) live=<absent> stride_over=1 items` · `frame 600: center_veil=100.0% center_sky=0.0% corner_sky=100.0% -> OK` · `SUMMARY: ok=10 corrupted=0 first_corrupted_capture=none` · `SORTED-SUMMARY: sorted_ghosts=458 sorted_ghost_frames=458 sorted_swallowed=2 sorted_swallowed_frames=2 sorted_misdrawn=0 sorted_items_checked=1854 max_sorted_items=3` |
+
+The pair 16/18 is the whole argument: identical ghost count (458 frames),
+`stride_over` 3 against 1, `sorted_swallowed` 916 against 2, `corrupted` 8
+against 0.
+
+Key captures (curated copies under [`../evidence/`](../evidence/)):
+
+| file | bytes | what it shows |
+| --- | --- | --- |
+| `screenshots/ghost-sorted/frame_0120.png` | 9 149 | the intended scene — two translucent green panes over the sky gradient, corners bare sky. Capture 120 of the **bug** run, i.e. before the window |
+| `screenshots/ghost-sorted/frame_0180.png` | 8 861 | the same run 60 frames later: the sky gradient alone, both live panes gone |
+| `screenshots/ghost-sorted-single/frame_0180.png` | 9 149 | control, byte-identical scene to the reference, with the ghost present but one item long |
+
+Three deviations worth knowing, none of them behavioural:
+
+**A6. `SORTED-SWALLOWED` fires twice in the `--single` control.** Frames 162
+and 163, both inside the view-less window: the sorted batcher requires
+`&ExtractedView` too (`gpu_preprocessing.rs:1572`), so it does not run there
+and `pane_left` still carries the `range=1..3` it held while the ghost owned
+instance slot 0. Nothing is rendered on those frames either, and from 164 the
+range is rewritten to `0..2`. Do not read those two as a residual bug.
+
+**A7. Capture 60 is warm-up-sensitive here too.** The transparent pipeline is
+a different pipeline from the opaque one and compiles later; a run that is
+still compiling it at frame 60 shows sky and no veil and is flagged
+`CORRUPTED` in every mode, controls included. It did not happen in these three
+runs, but an earlier run of the same scene did hit it. Same class as
+§Deviations 1.
+
+**A8. `PROBE-SUMMARY` is empty in all three runs** (`bin_entries_checked=0`,
+`max_multidraw_batch_sets=1`). Expected: bug F's scene has one opaque bin on
+the multidraw path, and bug F's evidence comes from `SORTED-*` lines, which
+have no such blind spot.
+
+```sh
+cargo run -- --ghost-sorted              # 16
+cargo run -- --ghost-sorted --no-freeze  # 17
+cargo run -- --ghost-sorted --single     # 18
+```
